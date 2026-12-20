@@ -22,7 +22,8 @@
   ],
   "categories": [
     {
-      "name": "Fusion-Analysis: документация и руководство",
+      "id": "docs",
+      "title": "Fusion-Analysis: документация и руководство",
       "patterns": [
         "README.md",
         "AGENTS.md",
@@ -32,29 +33,41 @@
       ],
       "default": false,
       "description": "Описание приложения, история изменений, ролевые инструкции и лицензия GPLv3",
-      "tags": ["project", "docs"]
+      "tags": [
+        "project",
+        "docs"
+      ]
     },
     {
-      "name": "Fusion-Analysis: ядро и интерфейс (Qt / PySide6)",
+      "id": "app",
+      "title": "Fusion-Analysis: ядро и интерфейс (Qt / PySide6)",
       "patterns": [
         "fusion_analysis/*.py",
         "fusion_analysis/video_overlay/*.py"
       ],
       "default": false,
       "description": "Анализ сегментов, пиков и онсетов, сглаживание, видео-оверлей ВТА, импорт форматов и GUI",
-      "tags": ["project", "programming"]
+      "tags": [
+        "project",
+        "programming"
+      ]
     },
     {
-      "name": "Fusion-Analysis: тесты и утилиты",
+      "id": "tests",
+      "title": "Fusion-Analysis: тесты",
       "patterns": [
         "tests/*.py"
       ],
       "default": false,
       "description": "Модульные тесты импортеров форматов, сглаживания, базовых линий и пиков",
-      "tags": ["project", "programming"]
+      "tags": [
+        "project",
+        "tests"
+      ]
     },
     {
-      "name": "Fusion-Analysis: сборка и среда",
+      "id": "build",
+      "title": "Fusion-Analysis: сборка и среда",
       "patterns": [
         "pyproject.toml",
         "mypy.ini",
@@ -68,7 +81,10 @@
       ],
       "default": false,
       "description": "Конфигурация пакета uv, линтеров, vulture, pre-commit и скрипты компиляции UI и сборки",
-      "tags": ["project", "config"]
+      "tags": [
+        "project",
+        "config"
+      ]
     }
   ]
 }
