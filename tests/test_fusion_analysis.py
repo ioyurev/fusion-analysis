@@ -675,3 +675,66 @@ def test_g4_smoothing_units_recent_files_passport_and_empty_state(
     finally:
         win.set_dirty(False)
         win.close()
+
+
+def test_g5_spotlight_modeless_peak_inspector_and_summary_table() -> None:
+    import sys
+
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QApplication, QWidget
+
+    from fusion_analysis.measurement_data import ThermalType
+    from fusion_analysis.plotter import Plotter
+    from fusion_analysis.segment_properties_window import (
+        SUMMARY_TABLE_HEADERS,
+        PeakPropertiesWindow,
+        SummaryTableDialog,
+    )
+
+    _app = QApplication.instance() or QApplication(sys.argv)
+    host = QWidget()
+    plotter = Plotter(host, scale=1.0)
+    plotter.units = {"Time": "min", "Temp.": "°C", "DTA": "mV"}
+    t_min = np.linspace(0.0, 10.0, 101)
+    seg = plotter.addSegment(
+        df={
+            "Time": t_min,
+            "Temp.": 100.0 + 50.0 * t_min,
+            "DTA": np.exp(-((t_min - 5.0) ** 2) / 0.5),
+        },
+        index=0,
+        thermal_type=ThermalType.HEAT,
+        temp_axis="Temp.",
+    )
+    plotter.plot("Time", "DTA")
+    plotter.select_curve_directly(seg.curves["Temp."])
+    assert seg.curves["DTA"]._dimmed is True
+    assert seg.curves["Temp."]._dimmed is False
+    plotter.clear_selection()
+    assert seg.curves["DTA"]._dimmed is False
+
+    peak = seg.addPeak(t1=2.0, t2=8.0, baseline_type=0)
+    insp = PeakPropertiesWindow(peak)
+    try:
+        assert not insp.isModal()
+        assert insp.tabs.count() == 2
+        insp.checkbox_label.setChecked(False)
+        assert peak.label_enabled is False
+        insp.set_peak(peak)
+        assert insp.checkbox_label.isChecked() is False
+    finally:
+        insp.close()
+
+    assert all("(ур." not in h for h in SUMMARY_TABLE_HEADERS)
+    tbl = SummaryTableDialog([seg])
+    try:
+        assert tbl.table.isSortingEnabled()
+        assert tbl.table.alternatingRowColors()
+        item0 = tbl.table.item(0, 0)
+        item1 = tbl.table.item(0, 1)
+        assert item0 is not None
+        assert "ДТА" in item0.text()
+        assert item1 is not None
+        assert bool(item1.textAlignment() & Qt.AlignmentFlag.AlignRight)
+    finally:
+        tbl.close()

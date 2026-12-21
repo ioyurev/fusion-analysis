@@ -41,6 +41,7 @@ class _BaseCurveItem:
         self._base_lw = float(lw)
         self._pen_style = pen_style
         self._picked = False
+        self._dimmed = False
         self._visible = True
         self.xmin = float(self._xdata.min()) if len(self._xdata) else 0.0
         self.xmax = float(self._xdata.max()) if len(self._xdata) else 0.0
@@ -49,7 +50,16 @@ class _BaseCurveItem:
 
     def _make_pen(self) -> QtGui.QPen:
         w = self._base_lw + 2.0 if self._picked else self._base_lw
-        return pg.mkPen(self._color, width=w, style=self._pen_style)
+        pen_color = QtGui.QColor(self._color)
+        pen_color.setAlpha(85 if self._dimmed else 255)
+        return pg.mkPen(pen_color, width=w, style=self._pen_style)
+
+    def set_dimmed(self, dimmed: bool) -> None:
+        flag = bool(dimmed)
+        if flag == self._dimmed:
+            return
+        self._dimmed = flag
+        self.curve.setPen(self._make_pen())
 
     def attach_to(self, vb: pg.ViewBox) -> None:
         self.vb = vb

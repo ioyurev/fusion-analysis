@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -8,6 +9,24 @@ from fusion_common import resolve_ui_icon
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from fusion_analysis.helpers import configure_dialog_buttons, fraser_suzuki_curve
+from fusion_analysis.measurement_data import display_channel_name
+
+
+def _copy_with_feedback(
+    btn: QtWidgets.QPushButton,
+    text: str,
+    default_label: str,
+    reset_ms: int = 1500,
+) -> None:
+    QtGui.QGuiApplication.clipboard().setText(text)
+    btn.setText("Скопировано")
+
+    def _restore() -> None:
+        with contextlib.suppress(RuntimeError):
+            btn.setText(default_label)
+
+    QtCore.QTimer.singleShot(reset_ms, _restore)
+
 
 if TYPE_CHECKING:
     from fusion_analysis.peak_items import OnsetLine, Peak
@@ -74,123 +93,247 @@ class SegmentPropertiesWindow(QtWidgets.QDialog):
             self.w_color.setStyleSheet(f"background-color: {self.color.name()};")
 
 
-class ConversionCurveDialog(QtWidgets.QDialog):
-    """Окно кривой степени превращения / доли фазы alpha(T, t) по пику на PyQtGraph."""
+class ConversionCurveWidget(QtWidgets.QWidget):
+    """Встраиваемый график степени превращения α(T, t) и профиля Фрейзера-Сузуки."""
 
-    def __init__(
-        self,
-        peak: Peak,
-        parent: QtWidgets.QWidget | None = None,
-    ) -> None:
+    def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Кривая степени превращения α(T, t)")
-        self.resize(740, 450)
         outer = QtWidgets.QVBoxLayout(self)
-        lbl_coords = QtWidgets.QLabel("Курсор: —")
-        lbl_coords.setStyleSheet("font-family: Consolas, monospace;")
-        outer.addWidget(lbl_coords)
-        layout = QtWidgets.QHBoxLayout()
-        outer.addLayout(layout, 1)
+        outer.setContentsMargins(0, 0, 0, 0)
+        self.lbl_coords = QtWidgets.QLabel("Курсор: —")
+        self.lbl_coords.setStyleSheet("font-family: Consolas, monospace;")
+        outer.addWidget(self.lbl_coords)
+        row = QtWidgets.QHBoxLayout()
+        outer.addLayout(row, 1)
 
-        is_dark = (
-            QtGui.QGuiApplication.styleHints().colorScheme()
-            == QtCore.Qt.ColorScheme.Dark
-        )
+        self.plot_alpha = pg.PlotWidget(title="α(t)")
+        self.plot_alpha.showGrid(x=True, y=True, alpha=0.3)
+        self.plot_alpha.setLabel("bottom", "Время, мин")
+        self.plot_alpha.setLabel("left", "Степень превращения α, %")
+        self.plot_rate = pg.PlotWidget(title="dα/dt и профиль Фрейзера-Сузуки")
+        self.plot_rate.showGrid(x=True, y=True, alpha=0.3)
+        self.plot_rate.setLabel("left", "Скорость dα/dt, мин⁻¹")
+        self.legend_rate = self.plot_rate.addLegend()
+        row.addWidget(self.plot_alpha, 1)
+        row.addWidget(self.plot_rate, 1)
+
+        self._temp_label = "Температура"
+        self.plot_alpha.scene().sigMouseMoved.connect(self._on_move_alpha)
+        self.plot_rate.scene().sigMouseMoved.connect(self._on_move_rate)
+        style_hints = QtGui.QGuiApplication.styleHints()
+        style_hints.colorSchemeChanged.connect(self._apply_theme)
+        self._apply_theme(style_hints.colorScheme())
+
+    def _apply_theme(self, scheme: QtCore.Qt.ColorScheme) -> None:
+        is_dark = scheme == QtCore.Qt.ColorScheme.Dark
         bg_hex = "#0F172A" if is_dark else "#FFFFFF"
         fg_hex = "#CBD5E1" if is_dark else "#1E293B"
+        for pw in (self.plot_alpha, self.plot_rate):
+            with contextlib.suppress(RuntimeError):
+                pw.setBackground(bg_hex)
+                p_item = pw.getPlotItem()
+                if p_item is not None:
+                    for ax_name in ("bottom", "left"):
+                        ax = p_item.getAxis(ax_name)
+                        ax.setPen(fg_hex)
+                        ax.setTextPen(fg_hex)
 
-        plot_alpha = pg.PlotWidget(title="α(t)")
-        plot_alpha.setBackground(bg_hex)
-        plot_alpha.showGrid(x=True, y=True, alpha=0.3)
-        plot_alpha.setLabel("bottom", "Время, мин", color=fg_hex)
-        plot_alpha.setLabel("left", "Степень превращения α, %", color=fg_hex)
+    def set_peak(self, peak: Peak) -> None:
+        self.plot_alpha.clear()
+        self.plot_rate.clear()
+        self.legend_rate.clear()
+        self._temp_label = display_channel_name(peak.temp_axis)
+        self.plot_rate.setLabel("bottom", self._temp_label)
+        self.plot_rate.setTitle(
+            f"dα/dt и профиль Фрейзера-Сузуки (T₅₀%={peak.temp_half:.1f})"
+        )
         alpha_pct = np.asarray(peak.conversion_alpha, dtype=float) * 100.0
-        plot_alpha.plot(
+        self.plot_alpha.plot(
             np.asarray(peak.df["Time"], dtype=float),
             alpha_pct,
             pen=pg.mkPen("#0D9AFD", width=2),
         )
-        half_line = pg.InfiniteLine(
-            pos=50.0,
-            angle=0,
-            pen=pg.mkPen("#94A3B8", width=1, style=QtCore.Qt.PenStyle.DashLine),
+        self.plot_alpha.addItem(
+            pg.InfiniteLine(
+                pos=50.0,
+                angle=0,
+                pen=pg.mkPen("#94A3B8", width=1, style=QtCore.Qt.PenStyle.DashLine),
+            )
         )
-        plot_alpha.addItem(half_line)
-
-        plot_rate = pg.PlotWidget(
-            title=f"dα/dt и профиль Фрейзера-Сузуки (T₅₀%={peak.temp_half:.1f})"
+        is_dark = (
+            QtGui.QGuiApplication.styleHints().colorScheme()
+            == QtCore.Qt.ColorScheme.Dark
         )
-        plot_rate.setBackground(bg_hex)
-        plot_rate.showGrid(x=True, y=True, alpha=0.3)
-        plot_rate.setLabel("bottom", str(peak.temp_axis), color=fg_hex)
-        plot_rate.setLabel("left", "Скорость dα/dt, мин⁻¹", color=fg_hex)
-        plot_rate.addLegend()
-
+        fg_hex = "#CBD5E1" if is_dark else "#1E293B"
         t_vals = np.asarray(peak.df[peak.temp_axis], dtype=float)
         rate_vals = np.asarray(peak.conversion_rate, dtype=float)
-        plot_rate.plot(
+        self.plot_rate.plot(
             t_vals,
             rate_vals,
             pen=pg.mkPen("#FD700D", width=2),
             name="dα/dt (эксп.)",
         )
         if len(rate_vals) > 0 and peak.fwhm_temp > 1e-6:
-            r_max = float(np.max(rate_vals))
             fs_fit = fraser_suzuki_curve(
                 t_vals,
-                height=r_max,
+                height=float(np.max(rate_vals)),
                 center=peak.temp_peak,
                 fwhm=peak.fwhm_temp,
                 asymmetry=peak.asymmetry_a3,
             )
-            plot_rate.plot(
+            self.plot_rate.plot(
                 t_vals,
                 fs_fit,
                 pen=pg.mkPen(fg_hex, width=1.6, style=QtCore.Qt.PenStyle.DashLine),
                 name=f"Fraser-Suzuki (a3={peak.asymmetry_a3:.2f})",
             )
 
-        def _on_move_alpha(pos: QtCore.QPointF) -> None:
-            p_item = plot_alpha.getPlotItem()
-            if p_item and p_item.vb.sceneBoundingRect().contains(pos):
-                pt = p_item.vb.mapSceneToView(pos)
-                lbl_coords.setText(f"α(t): t = {pt.x():.3f} мин | α = {pt.y():.2f} %")
+    def _on_move_alpha(self, pos: QtCore.QPointF) -> None:
+        p_item = self.plot_alpha.getPlotItem()
+        if p_item and p_item.vb.sceneBoundingRect().contains(pos):
+            pt = p_item.vb.mapSceneToView(pos)
+            self.lbl_coords.setText(f"α(t): t = {pt.x():.3f} мин | α = {pt.y():.2f} %")
 
-        def _on_move_rate(pos: QtCore.QPointF) -> None:
-            p_item = plot_rate.getPlotItem()
-            if p_item and p_item.vb.sceneBoundingRect().contains(pos):
-                pt = p_item.vb.mapSceneToView(pos)
-                lbl_coords.setText(
-                    f"dα/dt: {peak.temp_axis} = {pt.x():.2f} | "
-                    f"dα/dt = {pt.y():.4f} мин⁻¹"
-                )
-
-        plot_alpha.scene().sigMouseMoved.connect(_on_move_alpha)
-        plot_rate.scene().sigMouseMoved.connect(_on_move_rate)
-        layout.addWidget(plot_alpha, 1)
-        layout.addWidget(plot_rate, 1)
+    def _on_move_rate(self, pos: QtCore.QPointF) -> None:
+        p_item = self.plot_rate.getPlotItem()
+        if p_item and p_item.vb.sceneBoundingRect().contains(pos):
+            pt = p_item.vb.mapSceneToView(pos)
+            self.lbl_coords.setText(
+                f"dα/dt: {self._temp_label} = {pt.x():.2f} | dα/dt = {pt.y():.4f} мин⁻¹"
+            )
 
 
 class PeakPropertiesWindow(QtWidgets.QDialog):
+    """Немодальный инспектор свойств пика с вкладками метрик и α(T, t)."""
+
+    before_peak_change = QtCore.Signal()
+    peak_changed = QtCore.Signal()
+
     def __init__(
         self,
         peak: Peak,
         parent: QtWidgets.QWidget | None = None,
     ) -> None:
         super().__init__(parent)
-        self.peak = peak
+        self.setModal(False)
         self.setWindowTitle("Свойства пика / интервала")
-        self.resize(380, 300)
-        self.changes_are_made = False
+        self.resize(620, 460)
+        self.peak: Peak = peak
+        self._plain_metrics_text: str = ""
 
-        layout = QtWidgets.QVBoxLayout(self)
-        info_box = QtWidgets.QTextEdit()
-        info_box.setReadOnly(True)
+        root = QtWidgets.QVBoxLayout(self)
+        self.tabs = QtWidgets.QTabWidget()
+        root.addWidget(self.tabs, 1)
+
+        metrics_page = QtWidgets.QWidget()
+        m_layout = QtWidgets.QVBoxLayout(metrics_page)
+        self.metrics_container = QtWidgets.QWidget()
+        self.metrics_vbox = QtWidgets.QVBoxLayout(self.metrics_container)
+        self.metrics_vbox.setContentsMargins(0, 0, 0, 0)
+        scroll = QtWidgets.QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+        scroll.setWidget(self.metrics_container)
+        m_layout.addWidget(scroll, 1)
+
+        self.checkbox_label = QtWidgets.QCheckBox("Отображать подпись на графике")
+        self.checkbox_delta_mode = QtWidgets.QCheckBox(
+            "Показывать перепад ΔY вместо площади (для ступеней ТГА)"
+        )
+        self.checkbox_label.stateChanged.connect(self._on_option_toggled)
+        self.checkbox_delta_mode.stateChanged.connect(self._on_option_toggled)
+        m_layout.addWidget(self.checkbox_label)
+        m_layout.addWidget(self.checkbox_delta_mode)
+
+        copy_label = "Копировать метрики"
+        self.btn_copy_metrics = QtWidgets.QPushButton(
+            resolve_ui_icon(
+                QtGui.QIcon.ThemeIcon.EditCopy,
+                QtWidgets.QStyle.StandardPixmap.SP_FileDialogDetailedView,
+            ),
+            copy_label,
+        )
+        self.btn_copy_metrics.clicked.connect(
+            lambda: _copy_with_feedback(
+                self.btn_copy_metrics, self._plain_metrics_text, copy_label
+            )
+        )
+        m_layout.addWidget(self.btn_copy_metrics)
+        self.tabs.addTab(metrics_page, "Метрики")
+
+        self.conversion_widget = ConversionCurveWidget(self)
+        self.tabs.addTab(self.conversion_widget, "Степень превращения α(T, t)")
+        self.set_peak(peak)
+
+    def _add_group(self, title: str, rows: list[tuple[str, str]]) -> list[str]:
+        gb = QtWidgets.QGroupBox(title)
+        form = QtWidgets.QFormLayout(gb)
+        lines = [f"[{title}]"]
+        for key, value in rows:
+            lbl_val = QtWidgets.QLabel(value)
+            lbl_val.setTextInteractionFlags(
+                QtCore.Qt.TextInteractionFlag.TextSelectableByMouse
+            )
+            form.addRow(key, lbl_val)
+            lines.append(f"{key} {value}")
+        self.metrics_vbox.addWidget(gb)
+        return lines
+
+    def set_peak(self, peak: Peak) -> None:
+        self.peak = peak
+        while self.metrics_vbox.count():
+            item = self.metrics_vbox.takeAt(0)
+            widget = item.widget() if item is not None else None
+            if widget is not None:
+                widget.deleteLater()
+
         tg = peak.tg_metrics
+        mm = peak.melting_metrics
         dm_str = (
             f" ({peak.delta_mass_mg:+.3f} мг)" if peak.delta_mass_mg is not None else ""
         )
-        sta_lines = ""
+        text_lines: list[str] = []
+        text_lines.extend(
+            self._add_group(
+                "Основные характеристики",
+                [
+                    ("Площадь:", str(peak.area)),
+                    (
+                        "Вершина пика (Tp):",
+                        f"{peak.temp_peak:.2f} (tp: {peak.t_peak:.3f} мин)",
+                    ),
+                    ("Точка 50% превращения:", f"{peak.temp_half:.2f}"),
+                    (
+                        "Высота / FWHM:",
+                        f"{peak.peak_height:.4f} / {peak.fwhm_temp:.2f}",
+                    ),
+                    ("Асимметрия a₃:", f"{peak.asymmetry_a3:+.3f}"),
+                    ("Перепад ΔY:", f"{peak.delta_y:+.4f}{dm_str}"),
+                ],
+            )
+        )
+        text_lines.extend(
+            self._add_group(
+                "Интервал плавления и релаксация",
+                [
+                    ("Начало отклонения T_init:", f"{mm.t_init_dev:.2f}"),
+                    ("Возврат T_ret:", f"{mm.t_return_dev:.2f}"),
+                    ("Релаксация спада τ:", f"{mm.tau_relax_sec:.2f} с"),
+                    ("Оценка T(tp - τ):", f"{mm.temp_lag_corrected:.2f}"),
+                ],
+            )
+        )
+        text_lines.extend(
+            self._add_group(
+                "Ступень стеклования",
+                [
+                    ("Средняя точка Tg:", f"{tg.tg_mid:.2f}"),
+                    ("Точка перегиба:", f"{tg.t_inflection:.2f}"),
+                    ("Фиктивная температура Tf:", f"{tg.t_fictive:.2f}"),
+                    ("Скачок ΔY:", f"{tg.delta_y_step:+.4f}"),
+                ],
+            )
+        )
         if (
             peak.sync_mass_change_pct is not None
             and peak.sync_mass_start_pct is not None
@@ -201,70 +344,41 @@ class PeakPropertiesWindow(QtWidgets.QDialog):
                 else ""
             )
             eff_s = (
-                f"\nЭффект на ед. прореагировавшей массы (ур. 1): {peak.effect_per_reacted_mass}"
+                str(peak.effect_per_reacted_mass)
                 if peak.effect_per_reacted_mass is not None
-                else "\nТип процесса: переход без существенного изменения массы"
+                else "переход без существенного изменения массы"
             )
-            sta_lines = (
-                f"\n--- Синхронный анализ ТГА-ДТА (STA) ---\n"
-                f"Масса к началу пика: {peak.sync_mass_start_pct:.2f} % | "
-                f"Δm под пиком: {peak.sync_mass_change_pct:+.3f} %{sync_mg_s}"
-                f"{eff_s}"
+            text_lines.extend(
+                self._add_group(
+                    "Синхронный анализ ТГА-ДТА",
+                    [
+                        ("Масса к началу пика:", f"{peak.sync_mass_start_pct:.2f} %"),
+                        (
+                            "Δm под пиком:",
+                            f"{peak.sync_mass_change_pct:+.3f} %{sync_mg_s}",
+                        ),
+                        ("Удельный эффект:", eff_s),
+                    ],
+                )
             )
-        mm = peak.melting_metrics
-        info_box.setPlainText(
-            f"Площадь: {peak.area}\n"
-            f"Вершина пика (Tp): {peak.temp_peak:.2f} (tp: {peak.t_peak:.3f} мин)\n"
-            f"Точка 50% превращения (T50%): {peak.temp_half:.2f}\n"
-            f"Высота пика (Hp): {peak.peak_height:.4f} | Полуширина (FWHM): {peak.fwhm_temp:.2f}\n"
-            f"Асимметрия Фрейзера-Сузуки (a3): {peak.asymmetry_a3:+.3f}\n"
-            f"Перепад на границах (ΔY): {peak.delta_y:+.4f}{dm_str}\n"
-            f"--- Интервал плавления и релаксация ---\n"
-            f"Первое отклонение T_init: {mm.t_init_dev:.2f} | Возврат T_ret: {mm.t_return_dev:.2f}\n"
-            f"Релаксация спада τ: {mm.tau_relax_sec:.2f} с | Оценка T(tp - τ): {mm.temp_lag_corrected:.2f}\n"
-            f"--- Метрики ступени стеклования ---\n"
-            f"Tg (mid, Cp_red=0.5): {tg.tg_mid:.2f} | T перегиба: {tg.t_inflection:.2f}\n"
-            f"Фиктивная температура Мойнхана (Tf): {tg.t_fictive:.2f} | Скачок ΔY: {tg.delta_y_step:+.4f}"
-            f"{sta_lines}"
-        )
-        layout.addWidget(info_box, 1)
+        self.metrics_vbox.addStretch(1)
+        self._plain_metrics_text = "\n".join(text_lines)
 
-        self.checkbox_label = QtWidgets.QCheckBox("Отображать подпись на графике")
+        self.checkbox_label.blockSignals(True)
+        self.checkbox_delta_mode.blockSignals(True)
         self.checkbox_label.setChecked(peak.label_enabled)
-        self.checkbox_label.stateChanged.connect(self.change_label)
-        layout.addWidget(self.checkbox_label)
-
-        self.checkbox_delta_mode = QtWidgets.QCheckBox(
-            "Показывать перепад ΔY вместо площади (для ступеней ТГА)"
-        )
         self.checkbox_delta_mode.setChecked(peak.show_delta_y_in_label)
-        self.checkbox_delta_mode.stateChanged.connect(self.change_label)
-        layout.addWidget(self.checkbox_delta_mode)
+        self.checkbox_label.blockSignals(False)
+        self.checkbox_delta_mode.blockSignals(False)
+        self.conversion_widget.set_peak(peak)
 
-        btn_alpha = QtWidgets.QPushButton(
-            resolve_ui_icon(
-                QtGui.QIcon.ThemeIcon.DocumentProperties,
-                QtWidgets.QStyle.StandardPixmap.SP_FileDialogInfoView,
-            ),
-            "График степени превращения α(T, t)",
-        )
-        btn_alpha.clicked.connect(
-            lambda: ConversionCurveDialog(self.peak, parent=self).exec()
-        )
-        layout.addWidget(btn_alpha)
-
-        btns = QtWidgets.QDialogButtonBox(
-            QtWidgets.QDialogButtonBox.StandardButton.Ok
-            | QtWidgets.QDialogButtonBox.StandardButton.Cancel
-        )
-        btns.accepted.connect(self.accept)
-        btns.rejected.connect(self.reject)
-        layout.addWidget(btns)
-
-    def change_label(self) -> None:
-        if not self.changes_are_made:
-            self.changes_are_made = True
-            self.setWindowTitle(f"{self.windowTitle()} *")
+    def _on_option_toggled(self) -> None:
+        self.before_peak_change.emit()
+        self.peak.label_enabled = self.checkbox_label.isChecked()
+        self.peak.show_delta_y_in_label = self.checkbox_delta_mode.isChecked()
+        if self.peak.ann is not None:
+            self.peak.ann.set_text(self.peak.format_label_text())
+        self.peak_changed.emit()
 
 
 class OnsetPropertiesWindow(QtWidgets.QDialog):
@@ -331,11 +445,11 @@ class OnsetPropertiesWindow(QtWidgets.QDialog):
 
 SUMMARY_TABLE_HEADERS: tuple[str, ...] = (
     "Сегмент",
-    "T_init (ур. 19.1)",
-    "T_onset (экстрап.)",
-    "T_peak (Tp)",
+    "T_init",
+    "T_onset",
+    "T_peak",
     "T(tp - τ)",
-    "T_end (экстрап.)",
+    "T_end",
     "T_ret",
     "T_50%",
     "Площадь",
@@ -373,7 +487,7 @@ def build_peaks_summary_rows(
                 )
                 rows.append(
                     (
-                        f"Сегмент {seg.index} ({curve.channel_name})",
+                        f"Сегмент {seg.index} ({display_channel_name(curve.channel_name)})",
                         f"{mm.t_init_dev:.2f}",
                         t_on_s,
                         f"{pk.temp_peak:.2f}",
@@ -388,6 +502,25 @@ def build_peaks_summary_rows(
                     )
                 )
     return rows
+
+
+def _leading_float(text: str) -> float | None:
+    token = text.strip().split(" ", 1)[0].replace(",", ".")  # noqa: MI001, PU001
+    try:
+        return float(token)
+    except ValueError:
+        return None
+
+
+class _NumericAwareItem(QtWidgets.QTableWidgetItem):
+    """Элемент таблицы с числовой сортировкой при наличии ведущего числа."""
+
+    def __lt__(self, other: QtWidgets.QTableWidgetItem) -> bool:
+        a = _leading_float(self.text())
+        b = _leading_float(other.text())
+        if a is not None and b is not None:
+            return a < b
+        return super().__lt__(other)
 
 
 class SummaryTableDialog(QtWidgets.QDialog):
@@ -406,22 +539,30 @@ class SummaryTableDialog(QtWidgets.QDialog):
         layout = QtWidgets.QVBoxLayout(self)
         self.table = QtWidgets.QTableWidget(len(self.rows), len(SUMMARY_TABLE_HEADERS))
         self.table.setHorizontalHeaderLabels(list(SUMMARY_TABLE_HEADERS))
+        self.table.setAlternatingRowColors(True)
         self.table.horizontalHeader().setStretchLastSection(True)
         for r_idx, row_vals in enumerate(self.rows):
             for c_idx, cell_text in enumerate(row_vals):
-                item = QtWidgets.QTableWidgetItem(cell_text)
+                item = _NumericAwareItem(cell_text)
                 item.setFlags(item.flags() & ~QtGui.Qt.ItemFlag.ItemIsEditable)
+                if c_idx > 0:
+                    item.setTextAlignment(
+                        QtCore.Qt.AlignmentFlag.AlignRight
+                        | QtCore.Qt.AlignmentFlag.AlignVCenter
+                    )
                 self.table.setItem(r_idx, c_idx, item)
+        self.table.setSortingEnabled(True)
         self.table.resizeColumnsToContents()
         layout.addWidget(self.table, 1)
 
         btn_row = QtWidgets.QHBoxLayout()
-        btn_copy = QtWidgets.QPushButton(
+        copy_label = "Копировать таблицу (TSV для Excel)"
+        self.btn_copy = QtWidgets.QPushButton(
             resolve_ui_icon(
                 QtGui.QIcon.ThemeIcon.EditCopy,
                 QtWidgets.QStyle.StandardPixmap.SP_FileDialogDetailedView,
             ),
-            "Копировать таблицу в буфер обмена (TSV для Excel)",
+            copy_label,
         )
         btn_close = QtWidgets.QPushButton(
             resolve_ui_icon(
@@ -430,14 +571,19 @@ class SummaryTableDialog(QtWidgets.QDialog):
             ),
             "Закрыть",
         )
-        btn_copy.clicked.connect(self._copy_tsv)
+        self.btn_copy.clicked.connect(lambda: self._copy_tsv(copy_label))
         btn_close.clicked.connect(self.accept)
-        btn_row.addWidget(btn_copy)
+        btn_row.addWidget(self.btn_copy)
         btn_row.addStretch()
         btn_row.addWidget(btn_close)
         layout.addLayout(btn_row)
 
-    def _copy_tsv(self) -> None:
+    def _copy_tsv(self, copy_label: str) -> None:
         lines = ["\t".join(SUMMARY_TABLE_HEADERS)]
-        lines.extend("\t".join(r) for r in self.rows)
-        QtGui.QGuiApplication.clipboard().setText("\n".join(lines))
+        for r_idx in range(self.table.rowCount()):
+            row_cells: list[str] = []
+            for c_idx in range(self.table.columnCount()):
+                cell = self.table.item(r_idx, c_idx)
+                row_cells.append(cell.text() if cell is not None else "")
+            lines.append("\t".join(row_cells))
+        _copy_with_feedback(self.btn_copy, "\n".join(lines), copy_label)

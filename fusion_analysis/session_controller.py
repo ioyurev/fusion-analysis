@@ -149,6 +149,8 @@ def close_measurement_internal(win: MainWindow) -> None:
     win.set_dirty(False)
     layoutSetEnabled(win.leftpanel, False)
     win.combobox_xaxis.clear()
+    if win.peak_inspector is not None:
+        win.peak_inspector.close()
     win.plotter.on_close()
     win.checkbox_exo_up.setVisible(False)
     win.lbl_passport.setText("Паспорт: файл не открыт")

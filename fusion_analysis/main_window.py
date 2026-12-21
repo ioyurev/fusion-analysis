@@ -14,7 +14,14 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from fusion_analysis import main_window_tools as tools
 from fusion_analysis import session_controller as sessions
 from fusion_analysis import undo
-from fusion_analysis.config import DEFAULT_CONFIG_PATH, AnalysisConfig, read_config
+from fusion_analysis.config import (
+    DEFAULT_CONFIG_PATH,
+    AnalysisConfig,
+    get_last_dir,
+    read_config,
+    set_last_dir,
+    write_config,
+)
 from fusion_analysis.custom_widgets import (
     CurveItem,
     OnsetItem,
@@ -33,7 +40,10 @@ from fusion_analysis.peak_items import MyAnn, OnsetLine, Peak
 from fusion_analysis.plot_canvas import PlotterControls, get_combobox_channel_key
 from fusion_analysis.plotter import Plotter
 from fusion_analysis.segment import CurveSegment, SegmentDTA
-from fusion_analysis.segment_properties_window import SummaryTableDialog
+from fusion_analysis.segment_properties_window import (
+    PeakPropertiesWindow,
+    SummaryTableDialog,
+)
 from fusion_analysis.version import VERSION
 from fusion_analysis.video_overlay.tab import VideoOverlayTab
 
@@ -73,7 +83,10 @@ class MainWindow(MainWindowUi):
         self.plotter.signal_pick.connect(self.on_pick)
         self.plotter.signal_cm.connect(self.cm_popup)
         self.plotter.signal_split.connect(self.on_split_done)
+        self.plotter.last_png_dir = get_last_dir(self.config, "export_png")
         self.plotter.signal_shift_changed.connect(self._on_plot_shift_changed)
+        self.plotter.signal_png_exported.connect(self._on_png_exported)
+        self.peak_inspector: PeakPropertiesWindow | None = None
 
         self.plotLayout.addWidget(self.plotter.canvas)
         self.plotLayout.addWidget(self.plotter.toolbar)
@@ -151,6 +164,7 @@ class MainWindow(MainWindowUi):
         self.cm_prop = PropertiesAction(self)
         self.cm_prop.signal_about_to_apply.connect(self.push_undo_snapshot)
         self.cm_prop.signal_prop_applied.connect(self.on_properties_applied)
+        self.cm_prop.signal_peak_props_requested.connect(self.open_peak_inspector)
         self.cm.addAction(self.cm_prop)
 
         self.btn_peaktool.clicked.connect(self.on_click_peaktool_start)
@@ -314,7 +328,25 @@ class MainWindow(MainWindowUi):
     def sync_toolbar_enabled(self) -> None:
         tools.sync_toolbar_enabled(self)
 
+    def open_peak_inspector(self, peak: Peak) -> None:
+        if self.peak_inspector is None:
+            self.peak_inspector = PeakPropertiesWindow(peak, parent=self)
+            self.peak_inspector.before_peak_change.connect(self.push_undo_snapshot)
+            self.peak_inspector.peak_changed.connect(self.on_properties_applied)
+        else:
+            self.peak_inspector.set_peak(peak)
+        self.peak_inspector.show()
+        self.peak_inspector.raise_()
+        self.peak_inspector.activateWindow()
+
+    def _on_png_exported(self, path_str: str) -> None:
+        set_last_dir(self.config, "export_png", Path(path_str))
+        write_config(self.config)
+        self.plotter.last_png_dir = get_last_dir(self.config, "export_png")
+
     def on_object_removed(self) -> None:
+        if self.peak_inspector is not None:
+            self.peak_inspector.close()
         self.refresh_segments_tree()
         self.set_dirty(True)
 
@@ -555,6 +587,12 @@ class MainWindow(MainWindowUi):
                 self.on_pick_segment(False)
                 self.on_pick_peak(isinstance(item, Peak))
                 self.treewidget_handler.select_artist_item(item)
+                if (
+                    isinstance(item, Peak)
+                    and self.peak_inspector is not None
+                    and self.peak_inspector.isVisible()
+                ):
+                    self.peak_inspector.set_peak(item)
             case None:
                 self.on_pick_segment(False)
                 self.on_pick_peak(False)

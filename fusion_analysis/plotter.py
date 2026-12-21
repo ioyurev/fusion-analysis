@@ -47,6 +47,7 @@ class Plotter(QtCore.QObject):
     signal_cm = QtCore.Signal(tuple)
     signal_split = QtCore.Signal(tuple)
     signal_shift_changed = QtCore.Signal(float)
+    signal_png_exported = QtCore.Signal(str)
     spinbox_T1: MySpinBox
     spinbox_T2: MySpinBox
     spinbox_onsettool_T1: MySpinBox
@@ -79,6 +80,7 @@ class Plotter(QtCore.QObject):
         self.selector1: Selector | None = None
         self.selector2: Selector | None = None
         self.is_onset: bool = True
+        self.last_png_dir: str = ""
         if controls is not None:
             self.spinbox_t = controls.spinbox_t
             self.spinbox_T1 = controls.spinbox_T1
@@ -94,6 +96,7 @@ class Plotter(QtCore.QObject):
             raise RuntimeError("PlotItem is missing")
         self.main_plot = p_item
         self.main_vb = self.main_plot.vb
+        self.legend = self.main_plot.addLegend(offset=(10, 10))
 
         self.exo_text = pg.TextItem(text="", anchor=(0.0, 0.0))
         self.main_vb.addItem(self.exo_text, ignoreBounds=True)
@@ -196,11 +199,13 @@ class Plotter(QtCore.QObject):
                 c_seg.curve.update()
 
     def _export_png_dialog(self) -> None:
+        default_p = f"{self.last_png_dir}/plot.png" if self.last_png_dir else "plot.png"
         fname, _ = QtWidgets.QFileDialog.getSaveFileName(  # noqa: PU001
-            self.canvas, "Сохранить изображение графика", "plot.png", "PNG (*.png)"
+            self.canvas, "Сохранить изображение графика", default_p, "PNG (*.png)"
         )
         if fname:
             self.canvas.grab().save(fname, "PNG")
+            self.signal_png_exported.emit(fname)
 
     def _apply_color_scheme(self, scheme: QtCore.Qt.ColorScheme) -> None:
         is_dark = scheme == QtCore.Qt.ColorScheme.Dark
@@ -275,6 +280,7 @@ class Plotter(QtCore.QObject):
         self.picked_curve = None
         self.picked_peak = None
         self.picked_segment = None
+        canvas_mod.apply_data_spotlight(self, None)
         self.signal_pick.emit(None)
 
     def handle_mouse_press(
@@ -312,6 +318,7 @@ class Plotter(QtCore.QObject):
         self.picked_segment = curve.parent_segment
         self.picked_peak = None
         curve.setPickEffect(True)
+        canvas_mod.apply_data_spotlight(self, curve.channel_name)
 
     def select_peak_directly(self, peak: Peak) -> None:
         self._unpick_all()
@@ -320,6 +327,7 @@ class Plotter(QtCore.QObject):
         self.picked_curve = peak.segment
         self.picked_segment = peak.segment.parent_segment
         peak.setPickEffect(True)
+        canvas_mod.apply_data_spotlight(self, peak.segment.channel_name)
 
     def _select_picked_item(
         self,
@@ -346,6 +354,8 @@ class Plotter(QtCore.QObject):
         if is_right:
             target = item.parent if isinstance(item, MyAnn) else item
             self.signal_cm.emit((target, global_pos))
+        active_ch = self.picked_curve.channel_name if self.picked_curve else None
+        canvas_mod.apply_data_spotlight(self, active_ch)
         self.picked_item = item
         self.signal_pick.emit(item)
 
@@ -426,6 +436,7 @@ class Plotter(QtCore.QObject):
                 u_s = self.get_units(ch_name)
                 lbl = f"{disp}, {u_s}" if u_s else disp
                 ax.setLabel(lbl, color=vis_curves[0].get_color())  # noqa: MI001
+        canvas_mod.sync_plot_legend(self)
 
     def _reattach_segment_curves(self, seg: SegmentDTA) -> None:
         for c_seg in seg.curves.values():

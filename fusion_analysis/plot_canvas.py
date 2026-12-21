@@ -6,15 +6,14 @@ from typing import TYPE_CHECKING
 import numpy as np
 import pyqtgraph as pg
 from loguru import logger as log
-from PySide6 import QtCore, QtWidgets
+from PySide6 import QtCore, QtGui, QtWidgets
 
 from .helpers import find_nearest
+from .measurement_data import display_channel_name
 from .peak_items import MyAnn, OnsetLine, Peak
 from .segment import CurveSegment
 
 if TYPE_CHECKING:
-    from PySide6 import QtGui
-
     from .custom_widgets import MySpinBox
     from .plotter import Plotter
 
@@ -328,3 +327,36 @@ def peaktool_done(plotter: Plotter, apply: bool) -> None:
     plotter.spinbox_T1.selector = None
     plotter.spinbox_T2.selector = None
     despawn_selectors(plotter)
+
+
+def sync_plot_legend(plotter: Plotter) -> None:
+    """Пересобирает компактную легенду (одна запись на видимый канал)."""
+    legend = plotter.legend
+    if legend is None:
+        return
+    legend.clear()
+    seen: set[str] = set()
+    for seg in plotter.segments_dta:
+        for ch_name, c_seg in seg.curves.items():
+            if c_seg.get_visible() and ch_name not in seen:
+                seen.add(ch_name)
+                legend.addItem(c_seg.curve, display_channel_name(ch_name))
+
+
+def apply_data_spotlight(plotter: Plotter, active_channel: str | None) -> None:
+    """Приглушает невыбранные кривые и правые оси для фокусного чтения."""
+    for seg in plotter.segments_dta:
+        for ch_name, c_seg in seg.curves.items():
+            c_seg.set_dimmed(active_channel is not None and ch_name != active_channel)
+    is_dark = (
+        QtGui.QGuiApplication.styleHints().colorScheme() == QtCore.Qt.ColorScheme.Dark
+    )
+    base_fg = QtGui.QColor("#CBD5E1" if is_dark else "#1E293B")
+    for ch_name, (ax, _vb) in plotter.extra_axes.items():
+        if not ax.isVisible():
+            continue
+        fg = QtGui.QColor(base_fg)
+        if active_channel is not None and ch_name != active_channel:
+            fg.setAlpha(95)
+        ax.setPen(fg)
+        ax.setTextPen(fg)

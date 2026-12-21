@@ -18,7 +18,6 @@ from fusion_analysis.segment import (
 )
 from fusion_analysis.segment_properties_window import (
     OnsetPropertiesWindow,
-    PeakPropertiesWindow,
     SegmentPropertiesWindow,
 )
 
@@ -108,6 +107,7 @@ class PropertiesAction(QtGui.QAction):
     obj: CurveSegment | Peak | OnsetLine | None = None
     signal_about_to_apply = QtCore.Signal()
     signal_prop_applied = QtCore.Signal()
+    signal_peak_props_requested = QtCore.Signal(object)
 
     def __init__(self, parent: QtWidgets.QWidget) -> None:
         super().__init__(
@@ -139,20 +139,7 @@ class PropertiesAction(QtGui.QAction):
                     )
                     self.signal_prop_applied.emit()
             case Peak():
-                w_peak = PeakPropertiesWindow(self.obj)
-                res_peak = w_peak.exec()
-                if (
-                    res_peak == QtWidgets.QDialog.DialogCode.Accepted
-                    and w_peak.changes_are_made
-                ):
-                    self.signal_about_to_apply.emit()
-                    self.obj.label_enabled = w_peak.checkbox_label.isChecked()
-                    self.obj.show_delta_y_in_label = (
-                        w_peak.checkbox_delta_mode.isChecked()
-                    )
-                    if self.obj.ann is not None:
-                        self.obj.ann.set_text(self.obj.format_label_text())
-                    self.signal_prop_applied.emit()
+                self.signal_peak_props_requested.emit(self.obj)
             case OnsetLine():
                 w_on = OnsetPropertiesWindow(onsetline=self.obj)
                 res_on = w_on.exec()
