@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -9,127 +8,18 @@ from fusion_common import resolve_ui_icon
 from loguru import logger as log
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from .helpers import centered_moving_average, compute_padded_limits, find_nearest
+from . import analysis_state as state_io
+from . import plot_canvas as canvas_mod
+from .helpers import centered_moving_average, compute_padded_limits
 from .measurement_data import SegmentTable, ThermalType, raw_key_for
-from .segment import (
-    CurveSegment,
-    MyAnn,
-    OnsetLine,
-    Peak,
-    SegmentDTA,
-    to_qcolor,
-)
+from .peak_items import MyAnn, OnsetLine, Peak
+from .plot_canvas import PickedArtist, PlotCanvas, PlotterControls, Selector
+from .plot_items import to_qcolor
+from .segment import CurveSegment, SegmentDTA
 
 if TYPE_CHECKING:
     from .config import PlotterSettings
     from .custom_widgets import MySpinBox
-
-
-@dataclass(frozen=True)
-class PlotterControls:
-    """Набор связанных с плоттером виджетов главного окна."""
-
-    spinbox_t: MySpinBox
-    spinbox_T1: MySpinBox
-    spinbox_T2: MySpinBox
-    spinbox_onsettool_T1: MySpinBox
-    spinbox_onsettool_T2: MySpinBox
-    combobox_xaxis: QtWidgets.QComboBox
-    combobox_baselinetype: QtWidgets.QComboBox
-
-
-class Selector:
-    """Вертикальная линия-селектор на базе pg.InfiniteLine с синхронизацией со спинбоксом."""
-
-    def __init__(
-        self,
-        vb: pg.ViewBox,
-        x: float,
-        spinbox: MySpinBox,
-        limit_x1: float,
-        limit_x2: float,
-    ) -> None:
-        self.vb = vb
-        self.spinbox = spinbox
-        self.spinbox.selector = self
-        self.limit_x1 = min(float(limit_x1), float(limit_x2))
-        self.limit_x2 = max(float(limit_x1), float(limit_x2))
-        self.spinbox.setRange(self.limit_x1, self.limit_x2)
-        self.spinbox.setValue(float(x), block_signal=True)
-        self.line = pg.InfiniteLine(
-            pos=float(x),
-            angle=90,
-            movable=True,
-            bounds=(self.limit_x1, self.limit_x2),
-            pen=pg.mkPen("#0284C7", width=1.8),
-            hoverPen=pg.mkPen("#EF4444", width=2.4),
-        )
-        self.line.sigPositionChanged.connect(self._on_line_dragged)
-        self.vb.addItem(self.line)
-
-    def _on_line_dragged(self) -> None:
-        val = float(self.line.value())
-        self.spinbox.setValue(val, block_signal=True)
-
-    def setPickEffect(self, _active: bool) -> None:
-        pass
-
-    def set_x(self, x: float, update_spinbox_value: bool = True) -> None:
-        clamped = max(self.limit_x1, min(self.limit_x2, float(x)))
-        self.line.blockSignals(True)
-        self.line.setValue(clamped)
-        self.line.blockSignals(False)
-        if update_spinbox_value:
-            self.spinbox.setValue(clamped, block_signal=True)
-
-    def get_xdata(self) -> np.ndarray:
-        v = float(self.line.value())
-        return np.array([v, v], dtype=float)
-
-    def remove(self) -> None:
-        self.vb.removeItem(self.line)
-
-    def hit_test(self, _scene_pos: QtCore.QPointF) -> bool:
-        return False
-
-
-PickedArtist = CurveSegment | Peak | OnsetLine | MyAnn | Selector
-
-
-class PlotCanvas(pg.PlotWidget):
-    """Виджет графика PyQtGraph с поддержкой кликов и перетаскивания подписей."""
-
-    def __init__(self, plotter: Plotter) -> None:
-        super().__init__()
-        self._plotter = plotter
-        self.setContextMenuPolicy(QtCore.Qt.ContextMenuPolicy.NoContextMenu)
-
-    def draw(self) -> None:
-        self.viewport().update()
-
-    def mousePressEvent(self, ev: QtGui.QMouseEvent) -> None:
-        scene_pos = self.mapToScene(ev.position().toPoint())
-        global_pos = self.mapToGlobal(ev.position().toPoint())
-        if self._plotter.handle_mouse_press(scene_pos, global_pos, ev.button()):
-            ev.accept()
-            return
-        super().mousePressEvent(ev)
-
-    def mouseMoveEvent(self, ev: QtGui.QMouseEvent) -> None:
-        if ev.buttons() & QtCore.Qt.MouseButton.LeftButton and isinstance(
-            self._plotter.holding_item, MyAnn
-        ):
-            scene_pos = self.mapToScene(ev.position().toPoint())
-            vb = self._plotter.holding_item.vb or self._plotter.main_vb
-            pt = vb.mapSceneToView(scene_pos)
-            self._plotter.holding_item.set_position((pt.x(), pt.y()))
-            ev.accept()
-            return
-        super().mouseMoveEvent(ev)
-
-    def mouseReleaseEvent(self, ev: QtGui.QMouseEvent) -> None:
-        self._plotter.holding_item = None
-        super().mouseReleaseEvent(ev)
 
 
 class Plotter(QtCore.QObject):
@@ -145,6 +35,7 @@ class Plotter(QtCore.QObject):
     signal_pick = QtCore.Signal(object)
     signal_cm = QtCore.Signal(tuple)
     signal_split = QtCore.Signal(tuple)
+    signal_shift_changed = QtCore.Signal(float)
     spinbox_T1: MySpinBox
     spinbox_T2: MySpinBox
     spinbox_onsettool_T1: MySpinBox
@@ -170,6 +61,13 @@ class Plotter(QtCore.QObject):
         self.ghost_lines: list[tuple[pg.ViewBox, pg.PlotCurveItem]] = []
         self.extra_axes: dict[str, tuple[pg.AxisItem, pg.ViewBox]] = {}
         self._next_axis_col: int = 3
+        self.shift_mode_curve: CurveSegment | None = None
+        self.shift_drag_start_y: float | None = None
+        self.shift_drag_start_offset: float = 0.0
+        self.selector_split: Selector | None = None
+        self.selector1: Selector | None = None
+        self.selector2: Selector | None = None
+        self.is_onset: bool = True
         if controls is not None:
             self.spinbox_t = controls.spinbox_t
             self.spinbox_T1 = controls.spinbox_T1
@@ -334,6 +232,8 @@ class Plotter(QtCore.QObject):
         self.picked_segment = None
         self.picked_peak = None
         self.holding_item = None
+        self.shift_mode_curve = None
+        self.shift_drag_start_y = None
         self.clear()
         self.remove_segments()
         for ax, vb in self.extra_axes.values():
@@ -700,39 +600,13 @@ class Plotter(QtCore.QObject):
     def spawn_split_selector(
         self, t: float, limit_x1: float, limit_x2: float
     ) -> Selector:
-        selector = Selector(
-            vb=self.main_vb,
-            x=t,
-            limit_x1=limit_x1,
-            limit_x2=limit_x2,
-            spinbox=self.spinbox_t,
-        )
-        self.items.append(selector)
-        return selector
+        return canvas_mod.spawn_split_selector(self, t, limit_x1, limit_x2)
 
     def splittool_start(self) -> None:
-        segment = self.picked_segment
-        if segment is None:
-            return
-        xdata = segment.get_xdata()
-        vr = self.main_vb.viewRect()
-        ax_i1 = find_nearest(xdata, vr.left())
-        ax_i2 = find_nearest(xdata, vr.right())
-        lo_i, hi_i = min(ax_i1, ax_i2), max(ax_i1, ax_i2)
-        i = lo_i + max(0, (hi_i - lo_i) // 2)
-        self.selectMode = 1
-        self.selector_split = self.spawn_split_selector(
-            t=float(xdata[i]), limit_x1=segment.xmin, limit_x2=segment.xmax
-        )
+        canvas_mod.splittool_start(self)
 
     def splittool_done(self, apply: bool) -> None:
-        self.spinbox_t.selector = None
-        self.selector_split.remove()
-        if self.selector_split in self.items:
-            self.items.remove(self.selector_split)
-        del self.selector_split
-        if apply:
-            self.apply_split()
+        canvas_mod.splittool_done(self, apply=apply)
 
     def apply_split(self) -> None:
         if self.picked_segment is None:
@@ -755,283 +629,25 @@ class Plotter(QtCore.QObject):
         self.signal_split.emit((segment1, segment2, start_i))
 
     def onsettool_done(self, apply: bool) -> None:
-        if self.picked_peak is None:
-            raise RuntimeError("Peak not picked")
-        self.spinbox_onsettool_T1.selector = None
-        self.spinbox_onsettool_T2.selector = None
-        if apply:
-            t1 = self.spinbox_onsettool_T1.value()
-            t2 = self.spinbox_onsettool_T2.value()
-            line = self.picked_peak.onset(t1=t1, t2=t2, is_onset=self.is_onset)
-            self.items.append(line)
-            self.items.append(line.ann)
-        self.despawn_selectors()
+        canvas_mod.onsettool_done(self, apply=apply)
 
     def onsettool_start(self, is_onset: bool) -> None:
-        self.is_onset = is_onset
-        peak = self.picked_peak
-        if peak is None:
-            raise RuntimeError("Peak not picked")
-        peak_xdata = peak.df_baseline[self.getCurrentXaxis()]
-        first_x = float(peak_xdata[0])  # noqa: MI001
-        last_x = float(peak_xdata[-1])  # noqa: MI001
-        ci = len(peak_xdata) // 2
-        xc = float(peak_xdata[ci])
-        t_lo, t_hi = (
-            (min(first_x, xc), max(first_x, xc))
-            if is_onset
-            else (min(xc, last_x), max(xc, last_x))
-        )
-        self.spawn_selectors(t1=t_lo, t2=t_hi, selectMode=1)
-        self.spinbox_onsettool_T1.setValue(t_lo)
-        self.spinbox_onsettool_T2.setValue(t_hi)
+        canvas_mod.onsettool_start(self, is_onset=is_onset)
 
     def peaktool_start(self) -> None:
-        curve = self.picked_curve or self.picked_segment
-        if curve is None:
-            return
-        x1 = curve.xmin
-        x2 = curve.xmax
-        vr = (curve.vb or self.main_vb).viewRect()
-        if vr.width() > 0:
-            x1 = max(x1, vr.left())
-            x2 = min(x2, vr.right())
-        r = x2 - x1
-        t1 = round(x1 + r / 3, 1)
-        t2 = round(x1 + 2 * r / 3, 1)
-        self.spawn_selectors(t1=t1, t2=t2, selectMode=0)
-        self.spinbox_T1.setValue(t1)
-        self.spinbox_T2.setValue(t2)
+        canvas_mod.peaktool_start(self)
 
     def spawn_selectors(self, t1: float, t2: float, selectMode: int) -> None:
-        self.selectMode = selectMode
-        if self.selectMode == 0:
-            curve = self.picked_curve or self.picked_segment
-            if curve is None:
-                raise RuntimeError("No picked curve")
-            limit_x1 = curve.xmin
-            limit_x2 = curve.xmax
-            spinbox1 = self.spinbox_T1
-            spinbox2 = self.spinbox_T2
-            target_vb = curve.vb or self.main_vb
-        else:
-            xaxis = self.getCurrentXaxis()
-            if self.picked_peak is None:
-                raise ValueError("No picked peak")
-            arr = self.picked_peak.df_baseline[xaxis]
-            first_v, *_, last_v = arr
-            limit_x1 = float(min(first_v, last_v))
-            limit_x2 = float(max(first_v, last_v))
-            spinbox1 = self.spinbox_onsettool_T1
-            spinbox2 = self.spinbox_onsettool_T2
-            target_vb = self.picked_peak.vb or self.main_vb
-        self.selector1 = Selector(
-            vb=target_vb,
-            x=t1,
-            limit_x1=limit_x1,
-            limit_x2=limit_x2,
-            spinbox=spinbox1,
-        )
-        self.selector2 = Selector(
-            vb=target_vb,
-            x=t2,
-            limit_x1=limit_x1,
-            limit_x2=limit_x2,
-            spinbox=spinbox2,
-        )
-        self.items.append(self.selector1)
-        self.items.append(self.selector2)
+        canvas_mod.spawn_selectors(self, t1, t2, select_mode=selectMode)
 
     def despawn_selectors(self) -> None:
-        self.selector1.remove()
-        self.selector2.remove()
-        if self.selector1 in self.items:
-            self.items.remove(self.selector1)
-        if self.selector2 in self.items:
-            self.items.remove(self.selector2)
-        del self.selector1
-        del self.selector2
+        canvas_mod.despawn_selectors(self)
 
     def peaktool_done(self, apply: bool) -> None:
-        if apply:
-            curve = self.picked_curve or self.picked_segment
-            if curve is None:
-                raise RuntimeError("No picked curve")
-            t1, *_ = self.selector1.get_xdata()
-            t2, *_ = self.selector2.get_xdata()
-            log.bind(channel=curve.channel_name, t1=float(t1), t2=float(t2)).info(
-                "Adding peak on selected interval"
-            )
-            peak = curve.addPeak(
-                t1=float(t1),
-                t2=float(t2),
-                baseline_type=self.combobox_baselinetype.currentIndex(),
-            )
-            self.items.append(peak)
-            self.items.append(peak.ann)
-        self.spinbox_T1.selector = None
-        self.spinbox_T2.selector = None
-        self.despawn_selectors()
+        canvas_mod.peaktool_done(self, apply=apply)
 
     def export_analysis_state(self) -> dict[str, Any]:
-        split_times: list[float] = []
-        for seg in self.segments_dta[:-1]:
-            t_vals = seg.df["Time"]
-            if len(t_vals) > 0:
-                *_, last_t = t_vals
-                split_times.append(float(last_t))
-
-        segments_meta: list[dict[str, Any]] = []
-        for seg in self.segments_dta:
-            curves_meta: dict[str, Any] = {}
-            for ch_name, c_seg in seg.curves.items():
-                peaks_meta: list[dict[str, Any]] = []
-                for pk in c_seg.peaks:
-                    onsets_meta = [
-                        {
-                            "ci": int(ol.ci),
-                            "bi": int(ol.bi),
-                            "is_onset": bool(ol.is_onset),
-                            "label_enabled": bool(ol.label_enabled),
-                            "label_time_enabled": bool(ol.label_time_enabled),
-                            "label_temp_enabled": bool(ol.label_temp_enabled),
-                            "label_dta_enabled": bool(ol.label_dta_enabled),
-                        }
-                        for ol in pk.onset_lines
-                    ]
-                    peaks_meta.append(
-                        {
-                            "t1": float(pk.t1_time),
-                            "t2": float(pk.t2_time),
-                            "baseline_type": int(pk.baseline_type),
-                            "label_enabled": bool(pk.label_enabled),
-                            "onsets": onsets_meta,
-                        }
-                    )
-                curves_meta[ch_name] = {
-                    "color": to_qcolor(c_seg.get_color()).name(),
-                    "dy": float(c_seg.dy),
-                    "visible": bool(c_seg.get_visible()),
-                    "peaks": peaks_meta,
-                }
-            segments_meta.append(
-                {
-                    "color": to_qcolor(seg.get_color()).name(),
-                    "dy": float(seg.dy),
-                    "peaks": curves_meta.get(seg.channel_name, {}).get("peaks", []),
-                    "curves": curves_meta,
-                }
-            )
-        return {
-            "deriv_channel": self.deriv_channel,
-            "split_times": split_times,
-            "segments": segments_meta,
-        }
+        return state_io.export_analysis_state(self)
 
     def restore_analysis_state(self, state: dict[str, Any]) -> list[str]:
-        warnings_out: list[str] = []
-        if not state or not self.segments_dta:
-            return warnings_out
-        for split_t in state.get("split_times", []):
-            try:
-                target_seg = self.segments_dta[-1]  # noqa: MI001
-                self.picked_segment = target_seg
-                self.spinbox_t.setValue(float(split_t), block_signal=True)
-                self.apply_split()
-            except (KeyError, TypeError, ValueError, IndexError) as exc:
-                log.bind(split_t=split_t, error=str(exc)).warning(
-                    "Failed to restore split point from analysis_state"
-                )
-                warnings_out.append(
-                    f"Не удалось восстановить точку разделения сегмента ({split_t}): {exc}"
-                )
-        self.picked_segment = None
-
-        seg_list = state.get("segments", [])
-        for seg, meta in zip(self.segments_dta, seg_list, strict=False):
-            if not isinstance(meta, dict):
-                continue
-            curves_meta = meta.get("curves", {})
-            if not curves_meta:
-                curves_meta = {
-                    seg.channel_name: {
-                        "color": meta.get("color", seg.get_color()),
-                        "dy": meta.get("dy", 0.0),
-                        "peaks": meta.get("peaks", []),
-                    }
-                }
-            for ch_name, c_meta in curves_meta.items():
-                if not isinstance(c_meta, dict):
-                    continue
-                c_seg = seg.curves.get(ch_name)
-                if c_seg is None:
-                    continue
-                if "color" in c_meta:
-                    try:
-                        c_seg.set_color(c_meta["color"])
-                    except (TypeError, ValueError) as exc:
-                        warnings_out.append(
-                            f"Некорректный цвет кривой '{ch_name}': {exc}"
-                        )
-                if "visible" in c_meta:
-                    c_seg.set_visible(bool(c_meta["visible"]))
-                for pk_meta in c_meta.get("peaks", []):
-                    try:
-                        peak = c_seg.addPeak(
-                            t1=float(pk_meta["t1"]),
-                            t2=float(pk_meta["t2"]),
-                            baseline_type=int(pk_meta.get("baseline_type", 0)),
-                        )
-                    except (KeyError, TypeError, ValueError, IndexError) as exc:
-                        log.bind(
-                            channel=ch_name,
-                            peak_meta=pk_meta,
-                            error=str(exc),
-                        ).warning("Failed to restore peak from analysis_state")
-                        warnings_out.append(
-                            f"Пик на канале '{ch_name}' пропущен: {exc}"
-                        )
-                        continue
-                    peak.label_enabled = bool(pk_meta.get("label_enabled", True))
-                    self.items.append(peak)
-                    self.items.append(peak.ann)
-                    for ol_meta in pk_meta.get("onsets", []):
-                        try:
-                            ol = OnsetLine(
-                                peak=peak,
-                                ci=int(ol_meta["ci"]),
-                                bi=int(ol_meta["bi"]),
-                                is_onset=bool(ol_meta.get("is_onset", True)),
-                            )
-                        except (KeyError, TypeError, ValueError, IndexError) as exc:
-                            log.bind(
-                                channel=ch_name,
-                                onset_meta=ol_meta,
-                                error=str(exc),
-                            ).warning("Failed to restore onset from analysis_state")
-                            warnings_out.append(
-                                f"Линия начала/конца пика на канале '{ch_name}' пропущена: {exc}"
-                            )
-                            continue
-                        ol.label_enabled = bool(ol_meta.get("label_enabled", True))
-                        if "label_time_enabled" in ol_meta:
-                            ol.label_time_enabled = bool(ol_meta["label_time_enabled"])
-                        if "label_temp_enabled" in ol_meta:
-                            ol.label_temp_enabled = bool(ol_meta["label_temp_enabled"])
-                        if "label_dta_enabled" in ol_meta:
-                            ol.label_dta_enabled = bool(ol_meta["label_dta_enabled"])
-                        peak.onset_lines.append(ol)
-                        ol.attach_to(c_seg.vb or self.main_vb)
-                        self.items.append(ol)
-                        self.items.append(ol.ann)
-                try:
-                    dy_val = float(c_meta.get("dy", 0.0))
-                    if abs(dy_val) > 1e-9:
-                        c_seg.shifty(dy_val * 10.0)
-                except (TypeError, ValueError) as exc:
-                    warnings_out.append(
-                        f"Некорректный сдвиг по Y кривой '{ch_name}': {exc}"
-                    )
-        self.sync_aux_axes_visibility()
-        self.autoscale()
-        return warnings_out
+        return state_io.restore_analysis_state(self, state)

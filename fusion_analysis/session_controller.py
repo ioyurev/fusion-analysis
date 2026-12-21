@@ -108,6 +108,8 @@ def close_measurement_internal(win: MainWindow) -> None:
     win.measurement_is_opened = False
     win.current_fusa_path = None
     win.base_window_title = "Fusion Analysis"
+    win.undo_stack.clear()
+    win.sync_undo_actions()
     win.set_dirty(False)
     layoutSetEnabled(win.leftpanel, False)
     win.combobox_xaxis.clear()
@@ -330,6 +332,8 @@ def init_measurement(win: MainWindow) -> None:
     win.on_pick_segment(False)
     win.on_pick_peak(False)
     win.menu_import.setEnabled(True)
+    win.undo_stack.clear()
+    win.sync_undo_actions()
     win.set_dirty(False)
     if win.measurement_data.record is not None:
         win.video_overlay_tab.set_loaded_record(win.measurement_data.record)

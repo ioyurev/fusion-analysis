@@ -203,6 +203,29 @@ class MainWindowUi(QtWidgets.QMainWindow):
         g_deriv.setColumnStretch(2, 1)
         g_deriv.addWidget(self.buttonbox_deriv, 2, 0, 1, 3)
         self.tab_widget.addTab(tab_deriv, "Derivative")
+
+        tab_shift = QtWidgets.QWidget()
+        g_shift = QtWidgets.QGridLayout(tab_shift)
+        self.lbl_shift_target = QtWidgets.QLabel("Кривая: —")
+        self.spinbox_shift_dy = QtWidgets.QDoubleSpinBox()
+        self.spinbox_shift_dy.setRange(-1e6, 1e6)
+        self.spinbox_shift_dy.setDecimals(4)
+        self.spinbox_shift_dy.setSingleStep(0.1)
+        self.lbl_shift_unit = QtWidgets.QLabel("")
+        self.btn_shift_reset = QtWidgets.QPushButton("Сбросить сдвиг")
+        self.buttonbox_shift = QtWidgets.QDialogButtonBox(
+            QtWidgets.QDialogButtonBox.StandardButton.Ok
+            | QtWidgets.QDialogButtonBox.StandardButton.Cancel
+        )
+        configure_dialog_buttons(self.buttonbox_shift, "Применить", "Отмена")
+        g_shift.addWidget(self.lbl_shift_target, 0, 0)
+        g_shift.addWidget(QtWidgets.QLabel("Сдвиг ΔY:"), 0, 1)
+        g_shift.addWidget(self.spinbox_shift_dy, 1, 1)
+        g_shift.addWidget(self.lbl_shift_unit, 1, 2)
+        g_shift.addWidget(self.btn_shift_reset, 1, 3)
+        g_shift.setColumnStretch(4, 1)
+        g_shift.addWidget(self.buttonbox_shift, 2, 0, 1, 5)
+        self.tab_widget.addTab(tab_shift, "Shift")
         self.rightpanel.addWidget(self.tab_widget, 3, 0)
 
         self.plotLayout = QtWidgets.QVBoxLayout()
@@ -246,6 +269,24 @@ class MainWindowUi(QtWidgets.QMainWindow):
         self.menu_file.addAction(self.action_open)
         self.menu_file.addMenu(self.menu_import)
         self.menu_file.addAction(self.action_close)
+
+        self.menu_edit = menubar.addMenu("Правка")
+        self.action_undo = QtGui.QAction(
+            resolve_ui_icon(ti.EditUndo, st.SP_ArrowBack),
+            "Отменить",
+            self,
+        )
+        self.action_undo.setShortcut(QtGui.QKeySequence.StandardKey.Undo)
+        self.action_undo.setEnabled(False)
+        self.action_redo = QtGui.QAction(
+            resolve_ui_icon(ti.EditRedo, st.SP_ArrowForward),
+            "Повторить",
+            self,
+        )
+        self.action_redo.setShortcut(QtGui.QKeySequence.StandardKey.Redo)
+        self.action_redo.setEnabled(False)
+        self.menu_edit.addAction(self.action_undo)
+        self.menu_edit.addAction(self.action_redo)
 
         self.menu_tools = menubar.addMenu("Инструменты")
 

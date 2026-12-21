@@ -539,3 +539,81 @@ def test_dialog_cancel_and_title_star_and_main_window_guards(
         assert not win.measurement_is_opened
     finally:
         win.close()
+
+
+def test_undo_redo_split_peak_and_shift_persists_across_xaxis(
+    tmp_path: Path,
+) -> None:
+    import sys
+
+    from PySide6.QtWidgets import QApplication
+
+    from fusion_analysis.main_window import MainWindow
+
+    _app = QApplication.instance() or QApplication(sys.argv)
+    t_s = np.linspace(0.0, 600.0, 121)
+    temp_c = 100.0 + 5.0 * (t_s / 60.0)
+    dta_mv = np.exp(-(((t_s / 60.0) - 5.0) ** 2) / 0.5)
+    fus_p = tmp_path / "undo_shift.fus"
+    save_fus(
+        MeasurementRecord(
+            manifest=MeasurementManifest(
+                sample="UndoSample",
+                channels=[
+                    ChannelDescriptor(column="time", label="Время", unit="s"),
+                    ChannelDescriptor(
+                        column="temperature", label="Температура", unit="°C"
+                    ),
+                    ChannelDescriptor(column="dta", label="ДТА", unit="mV"),
+                ],
+            ),
+            data={"time": t_s, "temperature": temp_c, "dta": dta_mv},
+        ),
+        fus_p,
+    )
+
+    win = MainWindow(scale=1.0)
+    try:
+        win.measurement_data = load_fusion_measurement(fus_p)
+        win.init_measurement()
+        first_seg, *_ = win.plotter.segments_dta
+        win.plotter.select_curve_directly(first_seg)
+        win.sync_toolbar_enabled()
+
+        # Инлайн-сдвиг сохраняется при смене оси X
+        win.on_click_shifttool_start()
+        win.spinbox_shift_dy.setValue(2.5)
+        win.on_click_shifttool_done(apply=True)
+        shifted_seg, *_ = win.plotter.segments_dta
+        assert shifted_seg.y_offset == pytest.approx(2.5)
+        assert win.action_undo.isEnabled()
+
+        win.combobox_xaxis.setCurrentText("Temp.")
+        shifted_seg, *_ = win.plotter.segments_dta
+        assert shifted_seg.y_offset == pytest.approx(2.5)
+
+        # Undo/Redo сдвига
+        win.on_click_undo()
+        restored_seg, *_ = win.plotter.segments_dta
+        assert restored_seg.y_offset == pytest.approx(0.0)
+        assert win.action_redo.isEnabled()
+        win.on_click_redo()
+        redone_seg, *_ = win.plotter.segments_dta
+        assert redone_seg.y_offset == pytest.approx(2.5)
+
+        # Split -> Undo восстанавливает 1 сегмент -> Redo возвращает 2 сегмента
+        win.combobox_xaxis.setCurrentText("Time")
+        seg_cur, *_ = win.plotter.segments_dta
+        win.plotter.select_curve_directly(seg_cur)
+        win.on_click_splittool_start()
+        win.spinbox_t.setValue(5.0)
+        win.on_click_splittool_done(apply=True)
+        assert len(win.plotter.segments_dta) == 2
+
+        win.on_click_undo()
+        assert len(win.plotter.segments_dta) == 1
+        win.on_click_redo()
+        assert len(win.plotter.segments_dta) == 2
+    finally:
+        win.set_dirty(False)
+        win.close()

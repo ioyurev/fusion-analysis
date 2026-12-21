@@ -12,6 +12,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 
 from fusion_analysis import main_window_tools as tools
 from fusion_analysis import session_controller as sessions
+from fusion_analysis import undo
 from fusion_analysis.config import DEFAULT_CONFIG_PATH, AnalysisConfig, read_config
 from fusion_analysis.custom_widgets import (
     CurveItem,
@@ -26,8 +27,10 @@ from fusion_analysis.custom_widgets import (
 )
 from fusion_analysis.importers import ImportSource
 from fusion_analysis.main_window_ui import MainWindowUi
-from fusion_analysis.plotter import Plotter, PlotterControls
-from fusion_analysis.segment import CurveSegment, MyAnn, OnsetLine, Peak, SegmentDTA
+from fusion_analysis.peak_items import MyAnn, OnsetLine, Peak
+from fusion_analysis.plot_canvas import PlotterControls
+from fusion_analysis.plotter import Plotter
+from fusion_analysis.segment import CurveSegment, SegmentDTA
 from fusion_analysis.segment_properties_window import SummaryTableDialog
 from fusion_analysis.version import VERSION
 from fusion_analysis.video_overlay.tab import VideoOverlayTab
@@ -40,7 +43,6 @@ if TYPE_CHECKING:
 
 class MainWindow(MainWindowUi):
     measurement_data: MeasurementData
-    press_position: int = 0
     plotter: Plotter
     video_overlay_tab: VideoOverlayTab
 
@@ -71,6 +73,7 @@ class MainWindow(MainWindowUi):
         self.plotter.signal_pick.connect(self.on_pick)
         self.plotter.signal_cm.connect(self.cm_popup)
         self.plotter.signal_split.connect(self.on_split_done)
+        self.plotter.signal_shift_changed.connect(self._on_plot_shift_changed)
 
         self.plotLayout.addWidget(self.plotter.canvas)
         self.plotLayout.addWidget(self.plotter.toolbar)
@@ -134,15 +137,19 @@ class MainWindow(MainWindowUi):
         self.action_summary_table.triggered.connect(self._open_summary_table)
         self.menu_tools.addAction(self.action_summary_table)
         self.action_close.triggered.connect(self.on_click_close)
+        self.action_undo.triggered.connect(self.on_click_undo)
+        self.action_redo.triggered.connect(self.on_click_redo)
 
         self.cm = QtWidgets.QMenu(self)
         self.cm_name = QtGui.QAction()
         self.cm_name.setEnabled(False)
         self.cm.addAction(self.cm_name)
         self.cm_remove = RemoveAction(self)
+        self.cm_remove.signal_about_to_remove.connect(self.push_undo_snapshot)
         self.cm_remove.signal_removed.connect(self.on_object_removed)
         self.cm.addAction(self.cm_remove)
         self.cm_prop = PropertiesAction(self)
+        self.cm_prop.signal_about_to_apply.connect(self.push_undo_snapshot)
         self.cm_prop.signal_prop_applied.connect(self.on_properties_applied)
         self.cm.addAction(self.cm_prop)
 
@@ -187,8 +194,21 @@ class MainWindow(MainWindowUi):
             lambda: self.on_click_smoothtool_done(apply=False)
         )
 
-        self.btn_shiftsegment.mousePressEvent = self.on_press_shiftsegment  # type: ignore[method-assign]
-        self.btn_shiftsegment.mouseMoveEvent = self.on_move_shiftsegment  # type: ignore[method-assign]
+        self.active_shift_curve: CurveSegment | None = None
+        self.shift_backup_offset: float = 0.0
+        self.btn_shiftsegment.clicked.connect(self.on_click_shifttool_start)
+        self.spinbox_shift_dy.valueChanged.connect(
+            lambda val: tools.on_shift_dy_changed(self, val)
+        )
+        self.btn_shift_reset.clicked.connect(
+            lambda: self.spinbox_shift_dy.setValue(0.0)
+        )
+        self.buttonbox_shift.accepted.connect(
+            lambda: self.on_click_shifttool_done(apply=True)
+        )
+        self.buttonbox_shift.rejected.connect(
+            lambda: self.on_click_shifttool_done(apply=False)
+        )
 
         self.active_deriv_ch: str = ""
         self.preview_deriv_col: str = ""
@@ -260,6 +280,8 @@ class MainWindow(MainWindowUi):
         self.current_fusa_path: Path | None = None
         self.base_window_title = "Fusion Analysis"
         self.split_prev_xaxis: str | None = None
+        self.undo_stack = undo.AnalysisUndoStack()
+        self.pending_snapshot: undo.AnalysisSnapshot | None = None
 
         self._sc_escape = QtGui.QShortcut(QtGui.QKeySequence("Escape"), self)
         self._sc_escape.activated.connect(lambda: tools.cancel_active_tool(self))
@@ -324,6 +346,42 @@ class MainWindow(MainWindowUi):
 
     def on_click_peaktool_done(self, apply: bool) -> None:
         tools.finish_peak_tool(self, apply=apply)
+
+    def on_click_shifttool_start(self) -> None:
+        tools.start_shift_tool(self)
+
+    def on_click_shifttool_done(self, apply: bool) -> None:
+        tools.finish_shift_tool(self, apply=apply)
+
+    def _on_plot_shift_changed(self, offset_units: float) -> None:
+        self.spinbox_shift_dy.blockSignals(True)
+        self.spinbox_shift_dy.setValue(offset_units)
+        self.spinbox_shift_dy.blockSignals(False)
+
+    def push_undo_snapshot(self) -> None:
+        if self.measurement_is_opened:
+            self.undo_stack.push_before_change(undo.capture_snapshot(self))
+            self.sync_undo_actions()
+
+    def sync_undo_actions(self) -> None:
+        self.action_undo.setEnabled(self.undo_stack.can_undo)
+        self.action_redo.setEnabled(self.undo_stack.can_redo)
+
+    def on_click_undo(self) -> None:
+        if not self.measurement_is_opened or self.tab_widget.isVisible():
+            return
+        snap = self.undo_stack.undo(undo.capture_snapshot(self))
+        if snap is not None:
+            undo.apply_snapshot(self, snap)
+            self.sync_undo_actions()
+
+    def on_click_redo(self) -> None:
+        if not self.measurement_is_opened or self.tab_widget.isVisible():
+            return
+        snap = self.undo_stack.redo(undo.capture_snapshot(self))
+        if snap is not None:
+            undo.apply_snapshot(self, snap)
+            self.sync_undo_actions()
 
     def on_click_save_analysis(self, *, save_as: bool = False) -> None:
         sessions.save_analysis(self, save_as=save_as)
@@ -405,17 +463,6 @@ class MainWindow(MainWindowUi):
             self.treewidget_paused = False
             self.set_dirty(True)
             self.plotter.canvas.draw()
-
-    def on_press_shiftsegment(self, event: QtGui.QMouseEvent) -> None:
-        self.press_position = int(event.globalPosition().y())
-
-    def on_move_shiftsegment(self, event: QtGui.QMouseEvent) -> None:
-        target = self.plotter.picked_curve or self.plotter.picked_segment
-        if target is not None:
-            y = int(event.globalPosition().y())
-            target.shifty(y - self.press_position)
-            self.plotter.canvas.draw()
-            self.press_position = y
 
     def cm_popup(self, tpl: tuple[Any, QtCore.QPoint]) -> None:
         obj, pos = tpl

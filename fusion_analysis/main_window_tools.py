@@ -5,9 +5,11 @@ from typing import TYPE_CHECKING
 from loguru import logger as log
 from PySide6 import QtWidgets
 
+from fusion_analysis import undo
 from fusion_analysis.custom_widgets import layoutSetEnabled
 from fusion_analysis.helpers import warning_message
-from fusion_analysis.segment import CurveSegment, OnsetLine, Peak
+from fusion_analysis.peak_items import OnsetLine, Peak
+from fusion_analysis.segment import CurveSegment
 
 if TYPE_CHECKING:
     from fusion_analysis.main_window import MainWindow
@@ -61,6 +63,8 @@ def cancel_active_tool(win: MainWindow) -> None:
         win.on_click_smoothtool_done(apply=False)
     elif idx == 4:
         win.on_click_derivtool_done(apply=False)
+    elif idx == 5:
+        win.on_click_shifttool_done(apply=False)
 
 
 def delete_selected_item(win: MainWindow) -> None:
@@ -85,6 +89,7 @@ def delete_selected_item(win: MainWindow) -> None:
     if isinstance(item, (Peak, OnsetLine)) or (
         isinstance(item, CurveSegment) and item.is_derivative
     ):
+        win.push_undo_snapshot()
         item.remove(redraw=True)
         win.on_object_removed()
 
@@ -95,6 +100,7 @@ def start_smooth_tool(win: MainWindow) -> None:
         warning_message("Выделите кривую на графике или в списке сегментов.")
         return
     win.active_smooth_ch = curve.channel_name
+    win.pending_snapshot = undo.capture_snapshot(win)
     win.lbl_smooth_target.setText(f"<b>Кривая:</b> {win.active_smooth_ch}")
     win.smooth_backup = dict(win.measurement_data.smoothing_windows)
     init_win = int(win.measurement_data.smoothing_windows.get(win.active_smooth_ch, 1))
@@ -122,6 +128,9 @@ def finish_smooth_tool(win: MainWindow, apply: bool) -> None:
         win.measurement_data.apply_channel_smoothing(ch, prev_w)
         win.plotter.apply_live_smoothing(ch, prev_w)
     elif apply:
+        if win.pending_snapshot is not None:
+            win.undo_stack.push_before_change(win.pending_snapshot)
+            win.sync_undo_actions()
         win.sync_smoothed_to_record()
         win.set_dirty(True)
         log.bind(
@@ -129,6 +138,7 @@ def finish_smooth_tool(win: MainWindow, apply: bool) -> None:
             window=int(win.spinbox_smooth_win.value()),
             smoothing_windows=dict(win.measurement_data.smoothing_windows),
         ).info("Applied channel smoothing")
+    win.pending_snapshot = None
     win.plotter.clear_smoothing_ghost()
     win.tab_widget.setVisible(False)
     set_toolbar_mode(win, False)
@@ -157,6 +167,7 @@ def start_deriv_tool(win: MainWindow) -> None:
         warning_message("Выделите исходную кривую для расчёта производной.")
         return
     win.active_deriv_ch = curve.channel_name
+    win.pending_snapshot = undo.capture_snapshot(win)
     win.preexisting_derivs = (
         set(win.plotter.segments_dta[0].curves.keys())  # noqa: MI001
         if win.plotter.segments_dta
@@ -172,6 +183,9 @@ def start_deriv_tool(win: MainWindow) -> None:
 
 def finish_deriv_tool(win: MainWindow, apply: bool) -> None:
     if apply and win.active_deriv_ch:
+        if win.pending_snapshot is not None:
+            win.undo_stack.push_before_change(win.pending_snapshot)
+            win.sync_undo_actions()
         x_col = win.combobox_xaxis.currentText() or "Time"
         order = 2 if win.combobox_derivative_order.currentIndex() == 1 else 1
         d_col = win.measurement_data.compute_derivative_channel(
@@ -189,6 +203,7 @@ def finish_deriv_tool(win: MainWindow, apply: bool) -> None:
     elif win.preview_deriv_col and win.preview_deriv_col not in win.preexisting_derivs:
         win.plotter.remove_derivative_channel(win.preview_deriv_col)
     win.preview_deriv_col = ""
+    win.pending_snapshot = None
     win.tab_widget.setVisible(False)
     set_toolbar_mode(win, False)
 
@@ -214,6 +229,8 @@ def start_split_tool(win: MainWindow) -> None:
 
 def finish_split_tool(win: MainWindow, apply: bool) -> None:
     win.treewidget_paused = True
+    if apply:
+        win.push_undo_snapshot()
     win.plotter.splittool_done(apply=apply)
     win.tab_widget.setVisible(False)
     set_toolbar_mode(win, False)
@@ -239,6 +256,8 @@ def start_onset_tool(win: MainWindow, is_onset: bool = True) -> None:
 
 
 def finish_onset_tool(win: MainWindow, apply: bool) -> None:
+    if apply:
+        win.push_undo_snapshot()
     win.plotter.onsettool_done(apply=apply)
     win.tab_widget.setVisible(False)
     set_toolbar_mode(win, False)
@@ -260,9 +279,59 @@ def start_peak_tool(win: MainWindow) -> None:
 
 
 def finish_peak_tool(win: MainWindow, apply: bool) -> None:
+    if apply:
+        win.push_undo_snapshot()
     win.plotter.peaktool_done(apply=apply)
     win.tab_widget.setVisible(False)
     set_toolbar_mode(win, False)
     if apply:
         win.refresh_segments_tree()
         win.set_dirty(True)
+
+
+def start_shift_tool(win: MainWindow) -> None:
+    curve = win.plotter.picked_curve or win.plotter.picked_segment
+    if not win.measurement_is_opened or curve is None:
+        warning_message("Выделите кривую на графике или в списке сегментов.")
+        return
+    win.active_shift_curve = curve
+    win.shift_backup_offset = curve.y_offset
+    win.pending_snapshot = undo.capture_snapshot(win)
+    win.lbl_shift_target.setText(f"<b>Кривая:</b> {curve.channel_name}")
+    win.lbl_shift_unit.setText(win.plotter.get_units(curve.channel_name))
+    win.spinbox_shift_dy.blockSignals(True)
+    win.spinbox_shift_dy.setValue(curve.y_offset)
+    win.spinbox_shift_dy.blockSignals(False)
+    win.plotter.shift_mode_curve = curve
+    win.tab_widget.setVisible(True)
+    win.tab_widget.setCurrentIndex(5)
+    set_toolbar_mode(win, True)
+    win.statusBar().showMessage(
+        "Перетаскивайте кривую вверх/вниз на графике или введите ΔY", 5000
+    )
+
+
+def on_shift_dy_changed(win: MainWindow, offset_units: float) -> None:
+    if win.active_shift_curve is None:
+        return
+    win.active_shift_curve.set_y_shift(offset_units)
+    win.plotter.canvas.draw()
+
+
+def finish_shift_tool(win: MainWindow, apply: bool) -> None:
+    curve = win.active_shift_curve
+    win.plotter.shift_mode_curve = None
+    win.plotter.shift_drag_start_y = None
+    if curve is not None:
+        if not apply:
+            curve.set_y_shift(win.shift_backup_offset)
+        elif abs(curve.y_offset - win.shift_backup_offset) > 1e-12:
+            if win.pending_snapshot is not None:
+                win.undo_stack.push_before_change(win.pending_snapshot)
+                win.sync_undo_actions()
+            win.set_dirty(True)
+    win.active_shift_curve = None
+    win.pending_snapshot = None
+    win.tab_widget.setVisible(False)
+    set_toolbar_mode(win, False)
+    win.plotter.canvas.draw()

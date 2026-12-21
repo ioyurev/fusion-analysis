@@ -10,10 +10,9 @@ from fusion_analysis.measurement_data import (
     ThermalType,
     classify_segment_thermal_type,
 )
+from fusion_analysis.peak_items import OnsetLine, Peak
 from fusion_analysis.segment import (
     CurveSegment,
-    OnsetLine,
-    Peak,
     SegmentDTA,
 )
 from fusion_analysis.segment_properties_window import (
@@ -48,7 +47,8 @@ def load_asset_icon(filename: str, size: int = 32) -> QtGui.QIcon:
 
 
 if TYPE_CHECKING:
-    from fusion_analysis.plotter import Plotter, Selector
+    from fusion_analysis.plot_canvas import Selector
+    from fusion_analysis.plotter import Plotter
 
 
 def update_child_items_state(item: QtWidgets.QTreeWidgetItem) -> None:
@@ -82,6 +82,7 @@ class MySpinBox(QtWidgets.QDoubleSpinBox):
 
 class RemoveAction(QtGui.QAction):
     obj: CurveSegment | Peak | OnsetLine | None = None
+    signal_about_to_remove = QtCore.Signal()
     signal_removed = QtCore.Signal()
 
     def __init__(self, parent: QtWidgets.QWidget) -> None:
@@ -97,12 +98,14 @@ class RemoveAction(QtGui.QAction):
 
     def remove_object(self) -> None:
         if self.obj is not None:
+            self.signal_about_to_remove.emit()
             self.obj.remove(redraw=True)
             self.signal_removed.emit()
 
 
 class PropertiesAction(QtGui.QAction):
     obj: CurveSegment | Peak | OnsetLine | None = None
+    signal_about_to_apply = QtCore.Signal()
     signal_prop_applied = QtCore.Signal()
 
     def __init__(self, parent: QtWidgets.QWidget) -> None:
@@ -125,6 +128,7 @@ class PropertiesAction(QtGui.QAction):
                     res_seg == QtWidgets.QDialog.DialogCode.Accepted
                     and w_seg.changes_are_made
                 ):
+                    self.signal_about_to_apply.emit()
                     self.obj.set_color(
                         (
                             w_seg.color.red() / 255.0,
@@ -140,6 +144,7 @@ class PropertiesAction(QtGui.QAction):
                     res_peak == QtWidgets.QDialog.DialogCode.Accepted
                     and w_peak.changes_are_made
                 ):
+                    self.signal_about_to_apply.emit()
                     self.obj.label_enabled = w_peak.checkbox_label.isChecked()
                     self.obj.show_delta_y_in_label = (
                         w_peak.checkbox_delta_mode.isChecked()
@@ -154,6 +159,7 @@ class PropertiesAction(QtGui.QAction):
                     res_on == QtWidgets.QDialog.DialogCode.Accepted
                     and w_on.changes_are_made
                 ):
+                    self.signal_about_to_apply.emit()
                     label = f"{self.obj.t}: " if self.obj.label_enabled else ""
                     label_time = (
                         f"{self.obj.info['Time']} {self.obj.units['Time']}"

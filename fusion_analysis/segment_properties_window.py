@@ -10,12 +10,8 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from fusion_analysis.helpers import configure_dialog_buttons, fraser_suzuki_curve
 
 if TYPE_CHECKING:
-    from fusion_analysis.segment import (
-        CurveSegment,
-        OnsetLine,
-        Peak,
-        SegmentDTA,
-    )
+    from fusion_analysis.peak_items import OnsetLine, Peak
+    from fusion_analysis.segment import CurveSegment, SegmentDTA
 
 
 def color_to_qcolor(c: Any) -> QtGui.QColor:
