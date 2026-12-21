@@ -31,6 +31,8 @@ from fusion_analysis.importers import (
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from PySide6.QtWidgets import QWidget
+
 
 def test_config_roundtrip_fixes_color_slice_bug(tmp_path: Path) -> None:
     cfg_file = tmp_path / "config.json"
@@ -305,38 +307,33 @@ def test_hildal_perepezko_nonuniform_melting_and_tau_metrics() -> None:
     assert q_mw.magnitude == pytest.approx(-6.0)
 
 
-def test_segment_add_peak_and_onset_Creation() -> None:
-    import sys
-
-    from PySide6.QtWidgets import QApplication, QWidget
-
+def test_segment_add_peak_and_onset_Creation(plotter_host: QWidget) -> None:
     from fusion_analysis.measurement_data import ThermalType
     from fusion_analysis.plotter import Plotter
 
-    _app = QApplication.instance() or QApplication(sys.argv)
-    host = QWidget()
-    plotter = Plotter(host, scale=1.0)
-    plotter.units = {"Time": "min", "Temp.": "°C", "DTA": "mV"}
-    t_min = np.linspace(0.0, 10.0, 201)
-    temp_c = 100.0 + 50.0 * t_min
-    dta_mv = np.exp(-((t_min - 5.0) ** 2) / 0.5)
-    seg = plotter.addSegment(
-        df={"Time": t_min, "Temp.": temp_c, "DTA": dta_mv},
-        index=0,
-        thermal_type=ThermalType.HEAT,
-        temp_axis="Temp.",
-    )
-    peak = seg.addPeak(t1=2.0, t2=8.0, baseline_type=0)
-    assert peak.ann is not None
-    onset_line = peak.onset(t1=3.0, t2=5.0, is_onset=True)
-    assert onset_line.ann is not None
+    plotter = Plotter(plotter_host, scale=1.0)
+    try:
+        plotter.units = {"Time": "min", "Temp.": "°C", "DTA": "mV"}
+        t_min = np.linspace(0.0, 10.0, 201)
+        temp_c = 100.0 + 50.0 * t_min
+        dta_mv = np.exp(-((t_min - 5.0) ** 2) / 0.5)
+        seg = plotter.addSegment(
+            df={"Time": t_min, "Temp.": temp_c, "DTA": dta_mv},
+            index=0,
+            thermal_type=ThermalType.HEAT,
+            temp_axis="Temp.",
+        )
+        peak = seg.addPeak(t1=2.0, t2=8.0, baseline_type=0)
+        assert peak.ann is not None
+        onset_line = peak.onset(t1=3.0, t2=5.0, is_onset=True)
+        assert onset_line.ann is not None
+    finally:
+        plotter.on_close()
 
 
-def test_restore_analysis_state_handles_newer_baseline_and_version_check() -> None:
-    import sys
-
-    from PySide6.QtWidgets import QApplication, QWidget
-
+def test_restore_analysis_state_handles_newer_baseline_and_version_check(
+    plotter_host: QWidget,
+) -> None:
     from fusion_analysis.measurement_data import ThermalType
     from fusion_analysis.plotter import Plotter
 
@@ -346,9 +343,7 @@ def test_restore_analysis_state_handles_newer_baseline_and_version_check() -> No
     assert is_newer_version("0.3.1", "0.3.2") is False
     assert is_newer_version("", "0.3.2") is False
 
-    _app = QApplication.instance() or QApplication(sys.argv)
-    host = QWidget()
-    plotter = Plotter(host, scale=1.0)
+    plotter = Plotter(plotter_host, scale=1.0)
     plotter.units = {"Time": "min", "Temp.": "°C", "DTA": "mV"}
     t_min = np.linspace(0.0, 10.0, 201)
     temp_c = 100.0 + 50.0 * t_min
@@ -387,11 +382,14 @@ def test_restore_analysis_state_handles_newer_baseline_and_version_check() -> No
             }
         ]
     }
-    warnings_list = plotter.restore_analysis_state(future_state)
-    assert len(warnings_list) == 2
-    assert len(seg.peaks) == 1
-    first_peak, *_ = seg.peaks
-    assert len(first_peak.onset_lines) == 1
+    try:
+        warnings_list = plotter.restore_analysis_state(future_state)
+        assert len(warnings_list) == 2
+        assert len(seg.peaks) == 1
+        first_peak, *_ = seg.peaks
+        assert len(first_peak.onset_lines) == 1
+    finally:
+        plotter.on_close()
 
 
 def test_dialog_cancel_and_title_star_and_main_window_guards(
@@ -546,7 +544,9 @@ def test_dialog_cancel_and_title_star_and_main_window_guards(
         win.on_click_close()
         assert not win.measurement_is_opened
     finally:
+        win.set_dirty(False)
         win.close()
+        win.deleteLater()
 
 
 def test_undo_redo_split_peak_and_shift_persists_across_xaxis(
@@ -627,6 +627,7 @@ def test_undo_redo_split_peak_and_shift_persists_across_xaxis(
     finally:
         win.set_dirty(False)
         win.close()
+        win.deleteLater()
 
 
 def test_g4_smoothing_units_recent_files_passport_and_empty_state(
@@ -675,13 +676,13 @@ def test_g4_smoothing_units_recent_files_passport_and_empty_state(
     finally:
         win.set_dirty(False)
         win.close()
+        win.deleteLater()
 
 
-def test_g5_spotlight_modeless_peak_inspector_and_summary_table() -> None:
-    import sys
-
+def test_g5_spotlight_modeless_peak_inspector_and_summary_table(
+    plotter_host: QWidget,
+) -> None:
     from PySide6.QtCore import Qt
-    from PySide6.QtWidgets import QApplication, QWidget
 
     from fusion_analysis.measurement_data import ThermalType
     from fusion_analysis.plotter import Plotter
@@ -691,9 +692,7 @@ def test_g5_spotlight_modeless_peak_inspector_and_summary_table() -> None:
         SummaryTableDialog,
     )
 
-    _app = QApplication.instance() or QApplication(sys.argv)
-    host = QWidget()
-    plotter = Plotter(host, scale=1.0)
+    plotter = Plotter(plotter_host, scale=1.0)
     plotter.units = {"Time": "min", "Temp.": "°C", "DTA": "mV"}
     t_min = np.linspace(0.0, 10.0, 101)
     seg = plotter.addSegment(
@@ -738,3 +737,5 @@ def test_g5_spotlight_modeless_peak_inspector_and_summary_table() -> None:
         assert bool(item1.textAlignment() & Qt.AlignmentFlag.AlignRight)
     finally:
         tbl.close()
+        tbl.deleteLater()
+        plotter.on_close()

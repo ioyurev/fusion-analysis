@@ -165,6 +165,7 @@ def test_main_window_contains_curves_and_video_overlay_tabs() -> None:
     finally:
         win.set_dirty(False)
         win.close()
+        win.deleteLater()
 
 
 def test_overlay_status_labels_and_settings_dialog_fields() -> None:

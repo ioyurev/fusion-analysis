@@ -30,6 +30,10 @@ def export_analysis_state(plotter: Plotter) -> dict[str, Any]:
                         "ci": int(ol.ci),
                         "bi": int(ol.bi),
                         "is_onset": bool(ol.is_onset),
+                        "method": ol.method.value,
+                        "window_pts": int(ol.window_pts),
+                        "search_t1": ol.search_t1_time,
+                        "search_t2": ol.search_t2_time,
                         "label_enabled": bool(ol.label_enabled),
                         "label_time_enabled": bool(ol.label_time_enabled),
                         "label_temp_enabled": bool(ol.label_temp_enabled),
@@ -130,12 +134,30 @@ def restore_analysis_state(plotter: Plotter, state: dict[str, Any]) -> list[str]
                 plotter.items.append(peak.ann)
                 for ol_meta in pk_meta.get("onsets", []):
                     try:
-                        ol = OnsetLine(
-                            peak=peak,
-                            ci=int(ol_meta["ci"]),
-                            bi=int(ol_meta["bi"]),
-                            is_onset=bool(ol_meta.get("is_onset", True)),
-                        )
+                        s_t1 = ol_meta.get("search_t1")
+                        s_t2 = ol_meta.get("search_t2")
+                        method_val = str(ol_meta.get("method", "savgol"))
+                        win_val = int(ol_meta.get("window_pts", 0))
+                        is_on = bool(ol_meta.get("is_onset", True))
+                        if s_t1 is not None and s_t2 is not None:
+                            ol = peak.onset(
+                                t1=float(s_t1),
+                                t2=float(s_t2),
+                                is_onset=is_on,
+                                method=method_val,
+                                window_pts=win_val,
+                            )
+                            ol_attached = True
+                        else:
+                            ol = OnsetLine(
+                                peak=peak,
+                                ci=int(ol_meta["ci"]),
+                                bi=int(ol_meta["bi"]),
+                                is_onset=is_on,
+                                method=method_val,
+                                window_pts=win_val,
+                            )
+                            ol_attached = False
                     except (KeyError, TypeError, ValueError, IndexError) as exc:
                         log.bind(
                             channel=ch_name, onset_meta=ol_meta, error=str(exc)
@@ -151,8 +173,9 @@ def restore_analysis_state(plotter: Plotter, state: dict[str, Any]) -> list[str]
                         ol.label_temp_enabled = bool(ol_meta["label_temp_enabled"])
                     if "label_dta_enabled" in ol_meta:
                         ol.label_dta_enabled = bool(ol_meta["label_dta_enabled"])
-                    peak.onset_lines.append(ol)
-                    ol.attach_to(c_seg.vb or plotter.main_vb)
+                    if not ol_attached:
+                        peak.onset_lines.append(ol)
+                        ol.attach_to(c_seg.vb or plotter.main_vb)
                     plotter.items.append(ol)
                     plotter.items.append(ol.ann)
             try:
