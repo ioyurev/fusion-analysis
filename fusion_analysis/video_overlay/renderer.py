@@ -229,18 +229,6 @@ class GraphOverlay:
         font.setPixelSize(font_px)
         painter.setFont(font)
 
-        left_m = int(w * 0.18)
-        right_m = int(w * 0.95)
-        top_m = int(h * 0.12)
-        bot_m = int(h * 0.86)
-        plot_w = max(10, right_m - left_m)
-        plot_h = max(10, bot_m - top_m)
-
-        painter.setPen(QtGui.QPen(yellow, 1.0))
-        painter.drawRect(left_m, top_m, plot_w, plot_h)
-        painter.drawText(left_m, max(font_px, top_m - 4), "dT/dt (°C/s)")
-        painter.drawText(left_m + plot_w // 2 - 10, h - 4, "t(s)")
-
         cur_t = (
             float(self.t_full[current_idx])
             if current_idx < len(self.t_full)
@@ -261,8 +249,22 @@ class GraphOverlay:
         else:
             y_min, y_max = -1.0, 1.0
 
-        painter.drawText(2, top_m + font_px, f"{y_max:.1f}")
-        painter.drawText(2, bot_m, f"{y_min:.1f}")
+        y_max_s, y_min_s = f"{y_max:.1f}", f"{y_min:.1f}"
+        fm = QtGui.QFontMetrics(font)
+        label_w = max(fm.horizontalAdvance(y_max_s), fm.horizontalAdvance(y_min_s))
+        left_m = max(int(w * 0.18), label_w + 8)
+        right_m = int(w * 0.95)
+        top_m = int(h * 0.12)
+        bot_m = int(h * 0.86)
+        plot_w = max(10, right_m - left_m)
+        plot_h = max(10, bot_m - top_m)
+
+        painter.setPen(QtGui.QPen(yellow, 1.0))
+        painter.drawRect(left_m, top_m, plot_w, plot_h)
+        painter.drawText(left_m, max(font_px, top_m - 4), "dT/dt (°C/s)")
+        painter.drawText(left_m + plot_w // 2 - 10, h - 4, "t(s)")
+        painter.drawText(2, top_m + font_px, y_max_s)
+        painter.drawText(2, bot_m, y_min_s)
 
         if len(vis_t) >= 2:
             xs = left_m + ((vis_t - x_min) / (x_max - x_min)) * plot_w
@@ -661,5 +663,9 @@ class VideoExportPipeline(QtCore.QThread):
                 "Video export pipeline failed"
             )
             self.work_finished.emit(
-                ProcessResult(is_success=False, traceback_msg=traceback.format_exc())
+                ProcessResult(
+                    is_success=False,
+                    traceback_msg=traceback.format_exc(),
+                    error_message=str(exc),
+                )
             )

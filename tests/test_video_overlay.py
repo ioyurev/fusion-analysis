@@ -159,5 +159,31 @@ def test_main_window_contains_curves_and_video_overlay_tabs() -> None:
         assert vtab.cb_play_speed.count() == 5
         assert vtab.sync_plot.cb_mode.count() == 3
         assert "Кадр:" in vtab.lbl_telemetry.text()
+        assert not vtab.btn_cancel_export.isEnabled()
+        vtab._on_media_error(vtab.media_player.error(), "test codec error")
+        assert "test codec error" in vtab.lbl_eta.text()
     finally:
+        win.set_dirty(False)
         win.close()
+
+
+def test_overlay_status_labels_and_settings_dialog_fields() -> None:
+    from fusion_analysis.video_overlay.dialogs import OverlaySettingsDialog
+    from fusion_analysis.video_overlay.models import overlay_config
+    from fusion_analysis.video_overlay.widgets import OVERLAP_STATUS_LABELS
+
+    _app = QApplication.instance() or QApplication(sys.argv)
+    assert OVERLAP_STATUS_LABELS[OverlapStatus.FULL] == "Полное"
+    assert OVERLAP_STATUS_LABELS[OverlapStatus.PARTIAL] == "Частичное"
+    assert OVERLAP_STATUS_LABELS[OverlapStatus.NONE] == "Отсутствует"
+
+    dlg = OverlaySettingsDialog()
+    try:
+        assert "ММ:СС" in dlg.cb_time.text()
+        assert dlg.sb_main_size.value() == overlay_config.text.main_size
+        assert dlg.sb_add_size.value() == overlay_config.text.additional_size
+        assert dlg.sb_time_window.value() == pytest.approx(
+            overlay_config.graph.time_window
+        )
+    finally:
+        dlg.close()

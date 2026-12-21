@@ -100,6 +100,7 @@ class OverlayConfig(BaseModel):
     graph: GraphOverlaySettings = Field(default_factory=GraphOverlaySettings)
     text: TextOverlaySettings = Field(default_factory=TextOverlaySettings)
     video_encoding: VideoEncodingSettings = Field(default_factory=VideoEncodingSettings)
+    last_dirs: dict[str, str] = Field(default_factory=dict)
 
     @classmethod
     def load(cls) -> OverlayConfig:
@@ -312,6 +313,7 @@ class ProcessProgress(NamedTuple):
 class ProcessResult(NamedTuple):
     is_success: bool
     traceback_msg: str | None = None
+    error_message: str | None = None
 
 
 def record_to_video_measurement(

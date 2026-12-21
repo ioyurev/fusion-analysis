@@ -6,6 +6,7 @@ from fusion_analysis.main_window import MainWindow
 from fusion_analysis.measurement_data import AxisChannel
 from fusion_analysis.peak_items import Peak
 from fusion_analysis.segment_properties_window import OnsetPropertiesWindow
+from fusion_analysis.video_overlay.dialogs import CropSelectionDialog
 from fusion_analysis.video_overlay.models import (
     BG_COLOR_BGR,
     TEXT_COLOR_BGR,
@@ -14,10 +15,7 @@ from fusion_analysis.video_overlay.models import (
     OverlayConfig,
     VideoInfo,
 )
-from fusion_analysis.video_overlay.widgets import (
-    AspectRatioLabel,
-    CropSelectionDialog,
-)
+from fusion_analysis.video_overlay.widgets import AspectRatioLabel
 
 _HOOKS = (
     QtWidgets.QWidget.mousePressEvent,

@@ -11,6 +11,10 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtMultimedia import QMediaPlayer
 
 from fusion_analysis.importers import ALL_SUPPORTED_FILTER
+from fusion_analysis.video_overlay.dialogs import (
+    CropSelectionDialog,
+    OverlaySettingsDialog,
+)
 from fusion_analysis.video_overlay.ffmpeg_pipe import (
     FFmpeg,
     TempDirManager,
@@ -25,27 +29,22 @@ from fusion_analysis.video_overlay.models import (
     ProcessResult,
     RectangleGeometry,
     load_video_measurement,
+    overlay_config,
     record_to_video_measurement,
 )
 from fusion_analysis.video_overlay.renderer import VideoExportPipeline
+from fusion_analysis.video_overlay.tab_ui import VideoOverlayTabUi
 from fusion_analysis.video_overlay.timeline import (
     AlignedData,
     build_aligned_info,
     build_timeline_selection,
     update_video_info_with_timeline,
 )
-from fusion_analysis.video_overlay.widgets import (
-    CropSelectionDialog,
-    LiveSyncPlotWidget,
-    OverlaySettingsDialog,
-    SessionInfoWidget,
-    VideoPlayerView,
-)
 
 QtCore.QLoggingCategory.setFilterRules("qt.multimedia.ffmpeg*=false")
 
 
-class VideoOverlayTab(QtWidgets.QWidget):
+class VideoOverlayTab(VideoOverlayTabUi):
     """Нативный видеоплеер термомикроскопии ВТА на QMediaPlayer с синхронным графиком и экспортом MP4."""
 
     def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
@@ -60,7 +59,26 @@ class VideoOverlayTab(QtWidgets.QWidget):
         self._seek_on_load_pending: bool = False
 
         self.media_player = QMediaPlayer(self)
-        self._build_ui()
+        self.build_ui()
+        self.btn_data.clicked.connect(self._pick_data_file)
+        self.btn_video.clicked.connect(self._pick_video_file)
+        self.btn_crop.clicked.connect(self._open_crop_dialog)
+        self.btn_reset_crop.clicked.connect(self._reset_crop)
+        self.btn_settings.clicked.connect(self._open_overlay_settings)
+        self.btn_export.clicked.connect(self._start_export)
+        self.btn_cancel_export.clicked.connect(self._cancel_export)
+        self.btn_prev_frame.clicked.connect(lambda: self._step_frame(-1))
+        self.btn_next_frame.clicked.connect(lambda: self._step_frame(1))
+        self.btn_play.clicked.connect(self._toggle_playback)
+        self.cb_play_speed.currentIndexChanged.connect(self._on_play_speed_changed)
+        self.slider.valueChanged.connect(self._on_slider_changed)
+        ctx = QtCore.Qt.ShortcutContext.WidgetWithChildrenShortcut
+        self._sc_space = QtGui.QShortcut(QtGui.QKeySequence("Space"), self, context=ctx)
+        self._sc_space.activated.connect(self._shortcut_toggle_play)
+        self._sc_left = QtGui.QShortcut(QtGui.QKeySequence("Left"), self, context=ctx)
+        self._sc_left.activated.connect(lambda: self._shortcut_step(-1))
+        self._sc_right = QtGui.QShortcut(QtGui.QKeySequence("Right"), self, context=ctx)
+        self._sc_right.activated.connect(lambda: self._shortcut_step(1))
         self.media_player.setVideoOutput(self.video_preview.video_item)
         self.media_player.playbackStateChanged.connect(self._on_playback_state_changed)
         self.media_player.mediaStatusChanged.connect(self._on_media_status_changed)
@@ -72,164 +90,29 @@ class VideoOverlayTab(QtWidgets.QWidget):
         self.pipeline.fps_updated.connect(self._on_fps_updated)
         self.pipeline.work_finished.connect(self._on_work_finished)
 
-    def _build_ui(self) -> None:
-        main_grid = QtWidgets.QGridLayout(self)
-        main_grid.setContentsMargins(6, 6, 6, 6)
-        main_grid.setSpacing(8)
-
-        ctrl_box = QtWidgets.QWidget()
-        ctrl_layout = QtWidgets.QVBoxLayout(ctrl_box)
-        ctrl_layout.setContentsMargins(0, 0, 0, 0)
-
-        data_row = QtWidgets.QHBoxLayout()
-        st = QtWidgets.QStyle.StandardPixmap
-        ti = QtGui.QIcon.ThemeIcon
-        self.btn_data = QtWidgets.QPushButton(
-            resolve_ui_icon(ti.DocumentOpen, st.SP_DialogOpenButton),
-            "Выбрать файл измерения",
+    def _is_input_focused(self) -> bool:
+        return isinstance(
+            self.focusWidget(),
+            (
+                QtWidgets.QLineEdit,
+                QtWidgets.QAbstractSpinBox,
+                QtWidgets.QComboBox,
+            ),
         )
-        self.edit_data = QtWidgets.QLineEdit()
-        self.edit_data.setReadOnly(True)
-        self.btn_data.clicked.connect(self._pick_data_file)
-        data_row.addWidget(self.btn_data)
-        data_row.addWidget(self.edit_data, 1)
-        ctrl_layout.addLayout(data_row)
 
-        vid_row = QtWidgets.QHBoxLayout()
-        self.btn_video = QtWidgets.QPushButton(
-            resolve_ui_icon(ti.CameraVideo, st.SP_DirOpenIcon),
-            "Выбрать видеофайл",
-        )
-        self.edit_video = QtWidgets.QLineEdit()
-        self.edit_video.setReadOnly(True)
-        self.btn_video.clicked.connect(self._pick_video_file)
-        vid_row.addWidget(self.btn_video)
-        vid_row.addWidget(self.edit_video, 1)
-        ctrl_layout.addLayout(vid_row)
+    def _shortcut_toggle_play(self) -> None:
+        if self.btn_play.isEnabled() and not self._is_input_focused():
+            self._toggle_playback()
 
-        tools_row = QtWidgets.QHBoxLayout()
-        self.btn_crop = QtWidgets.QPushButton(
-            resolve_ui_icon(ti.InsertImage, st.SP_FileDialogContentsView),
-            "Кадрировать",
-        )
-        self.btn_crop.setEnabled(False)
-        self.btn_reset_crop = QtWidgets.QPushButton(
-            resolve_ui_icon(ti.ViewRestore, st.SP_DialogResetButton),
-            "Сбросить кадрирование",
-        )
-        self.btn_reset_crop.setEnabled(False)
-        self.btn_settings = QtWidgets.QPushButton(
-            resolve_ui_icon(ti.DocumentProperties, st.SP_FileDialogDetailedView),
-            "Настройки экспорта оверлея",
-        )
-        self.btn_crop.clicked.connect(self._open_crop_dialog)
-        self.btn_reset_crop.clicked.connect(self._reset_crop)
-        self.btn_settings.clicked.connect(self._open_overlay_settings)
-        for b in (self.btn_crop, self.btn_reset_crop, self.btn_settings):
-            tools_row.addWidget(b)
-        ctrl_layout.addLayout(tools_row)
+    def _shortcut_step(self, delta: int) -> None:
+        if self.slider.isEnabled() and not self._is_input_focused():
+            self._step_frame(delta)
 
-        self.cb_excel = QtWidgets.QCheckBox(
-            "Экспортировать таблицу данных со встроенным графиком в .xlsx"
-        )
-        self.cb_excel.setChecked(True)
-        ctrl_layout.addWidget(self.cb_excel)
-
-        self.btn_export = QtWidgets.QPushButton(
-            resolve_ui_icon(ti.DocumentSaveAs, st.SP_DialogSaveButton),
-            "Экспорт видео с наложенным оверлеем (.mp4)",
-        )
-        self.btn_export.setEnabled(False)
-        self.btn_export.clicked.connect(self._start_export)
-        ctrl_layout.addWidget(self.btn_export)
-
-        self.sync_plot = LiveSyncPlotWidget(self)
-        ctrl_layout.addWidget(self.sync_plot, 1)
-
-        self.lbl_eta = QtWidgets.QLabel("Готово к работе")
-        ctrl_layout.addWidget(self.lbl_eta)
-        self.progressbar = QtWidgets.QProgressBar()
-        self.progressbar.setValue(0)
-        ctrl_layout.addWidget(self.progressbar)
-        main_grid.addWidget(ctrl_box, 0, 0)
-
-        preview_box = QtWidgets.QWidget()
-        preview_layout = QtWidgets.QVBoxLayout(preview_box)
-        preview_layout.setContentsMargins(0, 0, 0, 0)
-        preview_layout.setSpacing(4)
-
-        self.lbl_telemetry = QtWidgets.QLabel(
-            "Кадр: — | t: 0.00 мин | T: — °C | E: — мВ | dT/dt: — °C/с"
-        )
-        self.lbl_telemetry.setStyleSheet(
-            "background-color: #1e272e; color: #f1c40f; font-family: Consolas; "
-            "font-size: 13px; font-weight: bold; padding: 6px; border-radius: 4px;"
-        )
-        self.lbl_telemetry.setTextInteractionFlags(
-            QtCore.Qt.TextInteractionFlag.TextSelectableByMouse
-        )
-        preview_layout.addWidget(self.lbl_telemetry)
-
-        self.video_preview = VideoPlayerView(self)
-        preview_layout.addWidget(self.video_preview, 1)
-
-        transport_row = QtWidgets.QHBoxLayout()
-        self.btn_prev_frame = QtWidgets.QPushButton(
-            resolve_ui_icon(ti.MediaSkipBackward, st.SP_MediaSkipBackward),
-            "-1",
-        )
-        self.btn_prev_frame.setFixedWidth(58)
-        self.btn_prev_frame.setEnabled(False)
-        self.btn_play = QtWidgets.QPushButton(
-            resolve_ui_icon(ti.MediaPlaybackStart, st.SP_MediaPlay),
-            "Пуск",
-        )
-        self.btn_play.setFixedWidth(88)
-        self.btn_play.setEnabled(False)
-        self.btn_next_frame = QtWidgets.QPushButton(
-            resolve_ui_icon(ti.MediaSkipForward, st.SP_MediaSkipForward),
-            "+1",
-        )
-        self.btn_next_frame.setFixedWidth(58)
-        self.btn_next_frame.setEnabled(False)
-
-        self.cb_play_speed = QtWidgets.QComboBox()
-        for spd_label, spd_mult in (
-            ("0.5x", 0.5),
-            ("1.0x", 1.0),
-            ("2.0x", 2.0),
-            ("5.0x", 5.0),
-            ("10.0x", 10.0),
-        ):
-            self.cb_play_speed.addItem(spd_label, spd_mult)
-        self.cb_play_speed.setCurrentIndex(1)
-        self.cb_play_speed.currentIndexChanged.connect(self._on_play_speed_changed)
-
-        self.slider = QtWidgets.QSlider(QtCore.Qt.Orientation.Horizontal)
-        self.slider.setRange(0, 0)
-        self.slider.setEnabled(False)
-
-        self.btn_prev_frame.clicked.connect(lambda: self._step_frame(-1))
-        self.btn_next_frame.clicked.connect(lambda: self._step_frame(1))
-        self.btn_play.clicked.connect(self._toggle_playback)
-        self.slider.valueChanged.connect(self._on_slider_changed)
-
-        transport_row.addWidget(self.btn_prev_frame)
-        transport_row.addWidget(self.btn_play)
-        transport_row.addWidget(self.btn_next_frame)
-        transport_row.addWidget(self.cb_play_speed)
-        transport_row.addWidget(self.slider, 1)
-        preview_layout.addLayout(transport_row)
-        main_grid.addWidget(preview_box, 0, 1)
-
-        self.session_info = SessionInfoWidget()
-        self.session_info.setMinimumHeight(175)
-        main_grid.addWidget(self.session_info, 1, 0, 1, 2)
-
-        main_grid.setRowStretch(0, 3)
-        main_grid.setRowStretch(1, 1)
-        main_grid.setColumnStretch(0, 1)
-        main_grid.setColumnStretch(1, 1)
+    def _cancel_export(self) -> None:
+        if self.pipeline.isRunning():
+            self.btn_cancel_export.setEnabled(False)
+            self.lbl_eta.setText("Отмена экспорта...")
+            self.pipeline.stop()
 
     def set_loaded_record(self, record: MeasurementRecord) -> None:
         loaded = record_to_video_measurement(record)
@@ -250,13 +133,16 @@ class VideoOverlayTab(QtWidgets.QWidget):
         fname, _ = QtWidgets.QFileDialog.getOpenFileName(  # noqa: PU001
             self,
             "Открыть файл измерения для видео-оверлея",
-            "",
+            overlay_config.last_dirs.get("data", ""),
             ALL_SUPPORTED_FILTER,
         )
         if not fname:
             return
         try:
-            loaded = load_video_measurement(Path(fname))
+            data_path = Path(fname)
+            overlay_config.last_dirs["data"] = str(data_path.parent)
+            overlay_config.save()
+            loaded = load_video_measurement(data_path)
             self._apply_loaded_measurement(loaded)
         except Exception as exc:  # noqa: BLE001
             log.opt(exception=True).bind(path=fname, error=repr(exc)).error(
@@ -283,12 +169,14 @@ class VideoOverlayTab(QtWidgets.QWidget):
         fname, _ = QtWidgets.QFileDialog.getOpenFileName(  # noqa: PU001
             self,
             "Выбрать видеофайл ВТА",
-            "",
+            overlay_config.last_dirs.get("video", ""),
             "Видео (*.asf *.mp4 *.avi *.mkv);;Все файлы (*.*)",
         )
         if not fname:
             return
         v_path = Path(fname)
+        overlay_config.last_dirs["video"] = str(v_path.parent)
+        overlay_config.save()
         try:
             self._stop_playback()
             w, h = FFmpeg().get_resolution(v_path)  # noqa: PU001
@@ -440,6 +328,8 @@ class VideoOverlayTab(QtWidgets.QWidget):
         log.bind(error=str(error), message=error_str).error(
             "QMediaPlayer playback error"
         )
+        msg = error_str or str(error)
+        self.lbl_eta.setText(f"Ошибка воспроизведения видео: {msg}")
 
     def _on_slider_changed(self, val: int) -> None:
         self.video_preview.clear_export_pixmap()
@@ -639,19 +529,25 @@ class VideoOverlayTab(QtWidgets.QWidget):
         self.btn_export.setEnabled(
             enabled and tl is not None and tl.status is not OverlapStatus.NONE
         )
+        self.btn_cancel_export.setEnabled(not enabled)
 
     def _start_export(self) -> None:
         self._stop_playback()
         if self.pipeline.data is None or self.pipeline.timeline is None:
             return
         fname, _ = QtWidgets.QFileDialog.getSaveFileName(  # noqa: PU001
-            self, "Сохранить видео с оверлеем", "", "Видео MP4 (*.mp4)"
+            self,
+            "Сохранить видео с оверлеем",
+            overlay_config.last_dirs.get("export_mp4", ""),
+            "Видео MP4 (*.mp4)",
         )
         if not fname:
             return
         out_path = Path(fname)
         if out_path.suffix.lower() != ".mp4":
             out_path = out_path.with_suffix(".mp4")
+        overlay_config.last_dirs["export_mp4"] = str(out_path.parent)
+        overlay_config.save()
 
         self._set_controls_enabled(False)
         self.render_start_time = time.perf_counter()
@@ -700,18 +596,29 @@ class VideoOverlayTab(QtWidgets.QWidget):
         self._set_controls_enabled(True)
         self.progressbar.setValue(0)
         self.video_preview.clear_export_pixmap()
-        if res.is_success:
+        was_cancelled = (
+            self.pipeline.cv_agent is not None and self.pipeline.cv_agent.is_interrupted
+        )
+        if res.is_success and was_cancelled:
+            self.lbl_eta.setText("Экспорт видео отменён")
+            QtWidgets.QMessageBox.information(
+                self, "Экспорт отменён", "Экспорт видео был отменён."
+            )
+        elif res.is_success:
             self.lbl_eta.setText("Экспорт видео успешно завершён")
             QtWidgets.QMessageBox.information(
                 self, "Готово", "Обработка и экспорт видео завершены."
             )
         else:
             self.lbl_eta.setText("Ошибка при обработке видео")
-            QtWidgets.QMessageBox.critical(
-                self,
-                "Ошибка экспорта",
-                f"Не удалось завершить обработку видео:\n{res.traceback_msg}",
-            )
+            detail = res.error_message or "Подробности записаны в журнал работы (F12)."
+            box = QtWidgets.QMessageBox(self)
+            box.setIcon(QtWidgets.QMessageBox.Icon.Critical)
+            box.setWindowTitle("Ошибка экспорта")
+            box.setText(f"Не удалось завершить экспорт видео:\n{detail}")
+            if res.traceback_msg:
+                box.setDetailedText(res.traceback_msg)
+            box.exec()
 
     def shutdown(self) -> None:
         self._stop_playback()
