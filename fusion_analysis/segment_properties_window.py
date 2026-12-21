@@ -7,7 +7,7 @@ import pyqtgraph as pg
 from fusion_common import resolve_ui_icon
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from fusion_analysis.helpers import fraser_suzuki_curve
+from fusion_analysis.helpers import configure_dialog_buttons, fraser_suzuki_curve
 
 if TYPE_CHECKING:
     from fusion_analysis.segment import (
@@ -40,8 +40,10 @@ class SegmentPropertiesWindow(QtWidgets.QDialog):
         parent: QtWidgets.QWidget | None = None,
     ) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Свойства сегмента")
-        self.setFixedSize(256, 128)
+        self._base_title = "Свойства сегмента"
+        self.setWindowTitle(self._base_title)
+        self.setWindowFlag(QtCore.Qt.WindowType.WindowCloseButtonHint, False)
+        self.setMinimumWidth(260)
         self.changes_are_made = False
         self.color = color_to_qcolor(segment.get_color())
 
@@ -60,6 +62,7 @@ class SegmentPropertiesWindow(QtWidgets.QDialog):
             QtWidgets.QDialogButtonBox.StandardButton.Ok
             | QtWidgets.QDialogButtonBox.StandardButton.Cancel
         )
+        configure_dialog_buttons(btns, "Сохранить", "Отмена")
         btns.accepted.connect(self.accept)
         btns.rejected.connect(self.reject)
         grid.addWidget(btns, 1, 0, 1, 4)
@@ -70,7 +73,7 @@ class SegmentPropertiesWindow(QtWidgets.QDialog):
         color = dlg.getColor()
         if color.isValid():
             self.changes_are_made = True
-            self.setWindowTitle(f"{self.windowTitle()} *")
+            self.setWindowTitle(f"{self._base_title} *")
             self.color = color
             self.w_color.setStyleSheet(f"background-color: {self.color.name()};")
 
@@ -276,11 +279,13 @@ class OnsetPropertiesWindow(QtWidgets.QDialog):
     ) -> None:
         self.onsetline = onsetline
         super().__init__(parent)
-        self.setFixedSize(256, 200)
+        self.setWindowFlag(QtCore.Qt.WindowType.WindowCloseButtonHint, False)
+        self.setMinimumWidth(260)
         self.changes_are_made = False
-        self.setWindowTitle(
+        self._base_title = (
             "Свойства начала пика" if self.onsetline.is_onset else "Свойства конца пика"
         )
+        self.setWindowTitle(self._base_title)
 
         layout = QtWidgets.QVBoxLayout(self)
         layout.addWidget(QtWidgets.QLabel("<b>Отображение информации</b>"))
@@ -308,6 +313,7 @@ class OnsetPropertiesWindow(QtWidgets.QDialog):
             QtWidgets.QDialogButtonBox.StandardButton.Ok
             | QtWidgets.QDialogButtonBox.StandardButton.Cancel
         )
+        configure_dialog_buttons(btns, "Сохранить", "Отмена")
         btns.accepted.connect(self.accept)
         btns.rejected.connect(self.reject)
         layout.addWidget(btns)
@@ -315,14 +321,15 @@ class OnsetPropertiesWindow(QtWidgets.QDialog):
     def change_label(self) -> None:
         if not self.changes_are_made:
             self.changes_are_made = True
-            self.setWindowTitle(f"{self.windowTitle()} *")
+            self.setWindowTitle(f"{self._base_title} *")
 
     def exec(self) -> int:
         result = super().exec()
-        self.onsetline.label_enabled = self.checkbox_label.isChecked()
-        self.onsetline.label_time_enabled = self.checkbox_time.isChecked()
-        self.onsetline.label_temp_enabled = self.checkbox_temp.isChecked()
-        self.onsetline.label_dta_enabled = self.checkbox_dta.isChecked()
+        if result == QtWidgets.QDialog.DialogCode.Accepted:
+            self.onsetline.label_enabled = self.checkbox_label.isChecked()
+            self.onsetline.label_time_enabled = self.checkbox_time.isChecked()
+            self.onsetline.label_temp_enabled = self.checkbox_temp.isChecked()
+            self.onsetline.label_dta_enabled = self.checkbox_dta.isChecked()
         return result
 
 

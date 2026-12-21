@@ -1,0 +1,322 @@
+from __future__ import annotations
+
+from fusion_common import (
+    ANALYSIS_ICON_BG,
+    resolve_ui_icon,
+    show_fusion_docs,
+    show_fusion_license,
+    show_fusion_logs,
+)
+from PySide6 import QtCore, QtGui, QtWidgets
+
+from fusion_analysis.config import APPDATA_PATH
+from fusion_analysis.custom_widgets import MySpinBox, load_asset_icon
+from fusion_analysis.helpers import configure_dialog_buttons
+
+
+class MainWindowUi(QtWidgets.QMainWindow):
+    """Базовый каркас виджетов, меню и инлайн-панелей главного окна."""
+
+    def build_ui(self) -> None:
+        self.setWindowTitle("Fusion Analysis")
+        self.resize(1024, 768)
+        central = QtWidgets.QWidget(self)
+        self.setCentralWidget(central)
+        root_grid = QtWidgets.QGridLayout(central)
+
+        self.leftpanel = QtWidgets.QGridLayout()
+        self.leftpanel.addWidget(
+            QtWidgets.QLabel("<b>Настройки отображения графика</b>"), 0, 0, 1, 2
+        )
+        self.leftpanel.addWidget(QtWidgets.QLabel("Ось абсцисс (X):"), 1, 0)
+        self.combobox_xaxis = QtWidgets.QComboBox()
+        self.combobox_xaxis.setEnabled(False)
+        self.leftpanel.addWidget(self.combobox_xaxis, 1, 1)
+
+        self.checkbox_grid = QtWidgets.QCheckBox("Включить сетку")
+        self.checkbox_grid.setEnabled(False)
+        self.leftpanel.addWidget(self.checkbox_grid, 2, 0, 1, 2)
+
+        self.leftpanel.addWidget(
+            QtWidgets.QLabel("<b>Список сегментов</b>"), 10, 0, 1, 2
+        )
+        self.treewidget_segments = QtWidgets.QTreeWidget()
+        self.treewidget_segments.setHeaderHidden(True)
+        self.leftpanel.addWidget(self.treewidget_segments, 11, 0, 1, 2)
+        root_grid.addLayout(self.leftpanel, 0, 0)
+
+        self.rightpanel = QtWidgets.QGridLayout()
+        self.toolbar = QtWidgets.QHBoxLayout()
+        self.btn_shiftsegment = QtWidgets.QPushButton(
+            load_asset_icon("shift.svg"), "Сдвиг"
+        )
+        self.btn_shiftsegment.setToolTip("Перемещение сегмента по оси Y")
+        self.btn_split = QtWidgets.QPushButton(
+            load_asset_icon("split.svg"), "Разделить"
+        )
+        self.btn_split.setToolTip("Разделить сегмент на два")
+        self.btn_peaktool = QtWidgets.QPushButton(load_asset_icon("peak.svg"), "Пик")
+        self.btn_peaktool.setToolTip("Выделение пика")
+        self.btn_onsettool = QtWidgets.QPushButton(
+            load_asset_icon("onset.svg"), "Начало"
+        )
+        self.btn_onsettool.setToolTip("Найти начало пика")
+        self.btn_endtool = QtWidgets.QPushButton(load_asset_icon("end.svg"), "Конец")
+        self.btn_endtool.setToolTip("Найти конец пика")
+        self.btn_smoothtool = QtWidgets.QPushButton(
+            load_asset_icon("smooth.svg"), "Сглаживание"
+        )
+        self.btn_smoothtool.setToolTip(
+            "Сглаживание кривых с предпросмотром на основном графике"
+        )
+        self.btn_derivtool = QtWidgets.QPushButton(
+            load_asset_icon("derivative.svg"), "Производная"
+        )
+        self.btn_derivtool.setToolTip(
+            "Настройка и построение 1-й и 2-й производной выбранной кривой"
+        )
+        for btn in (
+            self.btn_shiftsegment,
+            self.btn_split,
+            self.btn_peaktool,
+            self.btn_onsettool,
+            self.btn_endtool,
+            self.btn_smoothtool,
+            self.btn_derivtool,
+        ):
+            btn.setEnabled(False)
+            btn.setIconSize(QtCore.QSize(24, 24))
+            btn.setMinimumHeight(36)
+            self.toolbar.addWidget(btn)
+        self.toolbar.addStretch()
+        self.rightpanel.addLayout(self.toolbar, 0, 0)
+
+        self.tab_widget = QtWidgets.QTabWidget()
+        tab_peak = QtWidgets.QWidget()
+        g_peak = QtWidgets.QGridLayout(tab_peak)
+        self.label_T1 = QtWidgets.QLabel("t₁, мин")
+        self.label_T2 = QtWidgets.QLabel("t₂, мин")
+        self.spinbox_T1 = MySpinBox()
+        self.spinbox_T2 = MySpinBox()
+        for sb in (self.spinbox_T1, self.spinbox_T2):
+            sb.setDecimals(5)
+            sb.setMaximum(20000.0)
+            sb.setSingleStep(0.1)
+        self.combobox_baselinetype = QtWidgets.QComboBox()
+        self.combobox_baselinetype.addItems(
+            ["Линейная", "Безье", "Сигмоидальная", "Ступенчатая"]
+        )
+        self.buttonbox_peak = QtWidgets.QDialogButtonBox(
+            QtWidgets.QDialogButtonBox.StandardButton.Ok
+            | QtWidgets.QDialogButtonBox.StandardButton.Cancel
+        )
+        configure_dialog_buttons(self.buttonbox_peak, "Применить", "Отмена")
+        g_peak.addWidget(self.label_T1, 0, 0)
+        g_peak.addWidget(self.label_T2, 0, 1)
+        g_peak.addWidget(QtWidgets.QLabel("Вид базовой линии"), 0, 2)
+        g_peak.addWidget(self.spinbox_T1, 1, 0)
+        g_peak.addWidget(self.spinbox_T2, 1, 1)
+        g_peak.addWidget(self.combobox_baselinetype, 1, 2)
+        g_peak.setColumnStretch(3, 1)
+        g_peak.addWidget(self.buttonbox_peak, 2, 0, 1, 4)
+        self.tab_widget.addTab(tab_peak, "Peak")
+
+        tab_onset = QtWidgets.QWidget()
+        g_onset = QtWidgets.QGridLayout(tab_onset)
+        self.lbl_onset_x1 = QtWidgets.QLabel("t₁, мин")
+        self.lbl_onset_x2 = QtWidgets.QLabel("t₂, мин")
+        self.spinbox_onsettool_T1 = MySpinBox()
+        self.spinbox_onsettool_T2 = MySpinBox()
+        for sb in (self.spinbox_onsettool_T1, self.spinbox_onsettool_T2):
+            sb.setDecimals(5)
+            sb.setMaximum(20000.0)
+            sb.setSingleStep(0.1)
+        self.buttonbox_onset = QtWidgets.QDialogButtonBox(
+            QtWidgets.QDialogButtonBox.StandardButton.Ok
+            | QtWidgets.QDialogButtonBox.StandardButton.Cancel
+        )
+        configure_dialog_buttons(self.buttonbox_onset, "Применить", "Отмена")
+        g_onset.addWidget(self.lbl_onset_x1, 0, 0)
+        g_onset.addWidget(self.lbl_onset_x2, 0, 1)
+        g_onset.addWidget(self.spinbox_onsettool_T1, 1, 0)
+        g_onset.addWidget(self.spinbox_onsettool_T2, 1, 1)
+        g_onset.setColumnStretch(2, 1)
+        g_onset.addWidget(self.buttonbox_onset, 2, 0, 1, 3)
+        self.tab_widget.addTab(tab_onset, "Onset")
+
+        tab_split = QtWidgets.QWidget()
+        g_split = QtWidgets.QGridLayout(tab_split)
+        self.lbl_split_x = QtWidgets.QLabel("t, мин")
+        self.spinbox_t = MySpinBox()
+        self.spinbox_t.setDecimals(5)
+        self.spinbox_t.setMaximum(20000.0)
+        self.buttonbox_split = QtWidgets.QDialogButtonBox(
+            QtWidgets.QDialogButtonBox.StandardButton.Ok
+            | QtWidgets.QDialogButtonBox.StandardButton.Cancel
+        )
+        configure_dialog_buttons(self.buttonbox_split, "Применить", "Отмена")
+        g_split.addWidget(self.lbl_split_x, 0, 0)
+        g_split.addWidget(self.spinbox_t, 1, 0)
+        g_split.setColumnStretch(1, 1)
+        g_split.addWidget(self.buttonbox_split, 2, 0, 1, 2)
+        self.tab_widget.addTab(tab_split, "Split")
+
+        tab_smooth = QtWidgets.QWidget()
+        g_smooth = QtWidgets.QGridLayout(tab_smooth)
+        self.lbl_smooth_target = QtWidgets.QLabel("Кривая: —")
+        self.spinbox_smooth_win = QtWidgets.QSpinBox()
+        self.spinbox_smooth_win.setRange(1, 500)
+        self.spinbox_smooth_win.setValue(1)
+        self.btn_smooth_reset = QtWidgets.QPushButton(
+            resolve_ui_icon(
+                QtGui.QIcon.ThemeIcon.EditClear,
+                QtWidgets.QStyle.StandardPixmap.SP_DialogResetButton,
+            ),
+            "Сбросить (1)",
+        )
+        self.buttonbox_smooth = QtWidgets.QDialogButtonBox(
+            QtWidgets.QDialogButtonBox.StandardButton.Ok
+            | QtWidgets.QDialogButtonBox.StandardButton.Cancel
+        )
+        configure_dialog_buttons(self.buttonbox_smooth, "Применить", "Отмена")
+        g_smooth.addWidget(self.lbl_smooth_target, 0, 0)
+        g_smooth.addWidget(QtWidgets.QLabel("Окно сглаживания:"), 0, 1)
+        g_smooth.addWidget(self.spinbox_smooth_win, 1, 1)
+        g_smooth.addWidget(self.btn_smooth_reset, 1, 2)
+        g_smooth.setColumnStretch(3, 1)
+        g_smooth.addWidget(self.buttonbox_smooth, 2, 0, 1, 4)
+        self.tab_widget.addTab(tab_smooth, "Smooth")
+
+        tab_deriv = QtWidgets.QWidget()
+        g_deriv = QtWidgets.QGridLayout(tab_deriv)
+        self.lbl_deriv_target = QtWidgets.QLabel("Исходная кривая: —")
+        self.combobox_derivative_order = QtWidgets.QComboBox()
+        self.combobox_derivative_order.addItems(["1-я (dY/dX)", "2-я (d²Y/dX²)"])
+        self.buttonbox_deriv = QtWidgets.QDialogButtonBox(
+            QtWidgets.QDialogButtonBox.StandardButton.Ok
+            | QtWidgets.QDialogButtonBox.StandardButton.Cancel
+        )
+        configure_dialog_buttons(self.buttonbox_deriv, "Применить", "Отмена")
+        g_deriv.addWidget(self.lbl_deriv_target, 0, 0)
+        g_deriv.addWidget(QtWidgets.QLabel("Порядок производной:"), 0, 1)
+        g_deriv.addWidget(self.combobox_derivative_order, 1, 1)
+        g_deriv.setColumnStretch(2, 1)
+        g_deriv.addWidget(self.buttonbox_deriv, 2, 0, 1, 3)
+        self.tab_widget.addTab(tab_deriv, "Derivative")
+        self.rightpanel.addWidget(self.tab_widget, 3, 0)
+
+        self.plotLayout = QtWidgets.QVBoxLayout()
+        self.rightpanel.addLayout(self.plotLayout, 4, 0)
+        self.rightpanel.setRowStretch(4, 1)
+        root_grid.addLayout(self.rightpanel, 0, 1)
+        root_grid.setColumnStretch(1, 1)
+
+        st = QtWidgets.QStyle.StandardPixmap
+        ti = QtGui.QIcon.ThemeIcon
+        menubar = self.menuBar()
+        menubar.clear()
+        self.menu_file = menubar.addMenu("Файл")
+        self.action_open = QtGui.QAction(
+            resolve_ui_icon(ti.DocumentOpen, st.SP_DialogOpenButton),
+            "Открыть...",
+            self,
+        )
+        self.action_open.setShortcut(QtGui.QKeySequence.StandardKey.Open)
+        self.menu_import = QtWidgets.QMenu("Импорт", self)
+        self.menu_import.setIcon(resolve_ui_icon(ti.FolderOpen, st.SP_DirOpenIcon))
+        self.action_netzsch = QtGui.QAction(
+            resolve_ui_icon(ti.DocumentNew, st.SP_FileIcon),
+            "Netzsch ANSI TXT",
+            self,
+        )
+        self.action_setaram = QtGui.QAction(
+            resolve_ui_icon(ti.DocumentNew, st.SP_FileIcon),
+            "Setaram ANSI TXT",
+            self,
+        )
+        self.menu_import.addAction(self.action_netzsch)
+        self.menu_import.addAction(self.action_setaram)
+        self.action_close = QtGui.QAction(
+            resolve_ui_icon(ti.WindowClose, st.SP_DialogCloseButton),
+            "Закрыть файл",
+            self,
+        )
+        self.action_close.setShortcut(QtGui.QKeySequence.StandardKey.Close)
+        self.action_close.setEnabled(False)
+        self.menu_file.addAction(self.action_open)
+        self.menu_file.addMenu(self.menu_import)
+        self.menu_file.addAction(self.action_close)
+
+        self.menu_tools = menubar.addMenu("Инструменты")
+
+        self.menu_settings = menubar.addMenu("Настройки")
+        self.action_config = QtGui.QAction(
+            resolve_ui_icon(ti.DocumentPageSetup, st.SP_FileDialogDetailedView),
+            "Параметры отображения",
+            self,
+        )
+        self.menu_settings.addAction(self.action_config)
+
+        self.menu_help = menubar.addMenu("Справка")
+        self.action_docs = QtGui.QAction(
+            resolve_ui_icon(ti.HelpFaq, st.SP_DialogHelpButton),
+            "Руководство пользователя (F1)",
+            self,
+        )
+        self.action_docs.setShortcut(QtGui.QKeySequence("F1"))
+        self.action_docs.triggered.connect(
+            lambda: show_fusion_docs(
+                app_title="Fusion Analysis",
+                package_name="fusion_analysis",
+                icon_bg_color=ANALYSIS_ICON_BG,
+                parent=self,
+            )
+        )
+        self.action_license = QtGui.QAction(
+            resolve_ui_icon(ti.DialogInformation, st.SP_MessageBoxInformation),
+            "Лицензия GNU GPL v3.0",
+            self,
+        )
+        self.action_license.triggered.connect(
+            lambda: show_fusion_license(
+                app_title="Fusion Analysis",
+                icon_bg_color=ANALYSIS_ICON_BG,
+                parent=self,
+            )
+        )
+        self.action_logs = QtGui.QAction(
+            resolve_ui_icon(ti.EditFind, st.SP_FileDialogInfoView),
+            "Журнал работы (логи) (F12)",
+            self,
+        )
+        self.action_logs.setShortcut(QtGui.QKeySequence("F12"))
+        self.action_logs.triggered.connect(
+            lambda: show_fusion_logs(
+                app_title="Fusion Analysis",
+                appdata_path=APPDATA_PATH,
+                icon_bg_color=ANALYSIS_ICON_BG,
+                parent=self,
+            )
+        )
+        self.action_about = QtGui.QAction(
+            resolve_ui_icon(ti.HelpAbout, st.SP_MessageBoxInformation),
+            "О программе",
+            self,
+        )
+        self.menu_help.addAction(self.action_docs)
+        self.menu_help.addAction(self.action_license)
+        self.menu_help.addAction(self.action_logs)
+        self.menu_help.addSeparator()
+        self.menu_help.addAction(self.action_about)
+
+    def update_selector_labels(self, xaxis: str) -> None:
+        if xaxis == "Time":
+            l1, l2 = "t₁, мин", "t₂, мин"
+        elif xaxis == "Temp.":
+            l1, l2 = "T₁, °C", "T₂, °C"
+        else:
+            l1, l2 = "E₁, мВ", "E₂, мВ"
+        self.label_T1.setText(l1)
+        self.label_T2.setText(l2)
+        self.lbl_onset_x1.setText(l1)
+        self.lbl_onset_x2.setText(l2)

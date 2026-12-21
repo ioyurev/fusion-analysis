@@ -48,7 +48,7 @@ def load_asset_icon(filename: str, size: int = 32) -> QtGui.QIcon:
 
 
 if TYPE_CHECKING:
-    from fusion_analysis.plotter import Selector
+    from fusion_analysis.plotter import Plotter, Selector
 
 
 def update_child_items_state(item: QtWidgets.QTreeWidgetItem) -> None:
@@ -269,3 +269,65 @@ class OnsetItem(QtWidgets.QTreeWidgetItem):
             0,
             load_asset_icon("onset.svg" if self.artist.is_onset else "end.svg"),
         )
+
+
+class TreeWidgetHandler(QtCore.QObject):
+    list_segments: list[SegmentItem]
+    curve_items: dict[tuple[int, str], CurveItem]
+    has_massdata: bool
+
+    def __init__(self, widget: QtWidgets.QTreeWidget, plotter: Plotter) -> None:
+        super().__init__(parent=None)
+        self.plotter = plotter
+        self.widget = widget
+        self.list_segments = []
+        self.curve_items = {}
+        self.has_massdata = False
+
+    def select_curve_item(self, curve: CurveSegment) -> None:
+        self.widget.blockSignals(True)
+        self.widget.clearSelection()
+        key = (curve.parent_segment.index, curve.channel_name)
+        c_item = self.curve_items.get(key)
+        if c_item is not None:
+            c_item.setSelected(True)
+        self.widget.blockSignals(False)
+
+    def init(self, segments: list[SegmentDTA], has_massdata: bool) -> None:
+        self.has_massdata = has_massdata
+        self.list_segments = []
+        self.curve_items = {}
+        for segment in segments:
+            seg_item = SegmentItem(self.widget, artist=segment)
+            self.list_segments.append(seg_item)
+            for ch_name, curve in segment.curves.items():
+                c_item = CurveItem(seg_item, curve)
+                self.curve_items[(segment.index, ch_name)] = c_item
+                for peak in curve.peaks:
+                    pk_item = PeakItem(c_item, peak)
+                    for ol in peak.onset_lines:
+                        OnsetItem(pk_item, ol)
+                c_item.setExpanded(True)
+            seg_item.setExpanded(True)
+
+    def on_split(self) -> None:
+        self.widget.blockSignals(True)
+        self.widget.clear()
+        self.init(segments=self.plotter.segments_dta, has_massdata=self.has_massdata)
+        self.widget.blockSignals(False)
+
+
+def ask_mass(parent: QtWidgets.QWidget | None = None) -> float | None:
+    mass, ok = QtWidgets.QInputDialog.getDouble(  # noqa: PU001
+        parent, "Введите массу", "Масса, мг:", 100.0, 0.01, 1e6, 1
+    )
+    return float(mass) if ok else None
+
+
+def layoutSetEnabled(layout: QtWidgets.QLayout, enabled: bool) -> None:
+    for i in range(layout.count()):
+        item = layout.itemAt(i)
+        if item is not None:
+            widget = item.widget()
+            if widget is not None:
+                widget.setEnabled(enabled)

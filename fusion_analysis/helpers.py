@@ -64,6 +64,20 @@ def warning_message(message: str) -> None:
     QtWidgets.QMessageBox.warning(None, "Предупреждение", message)
 
 
+def configure_dialog_buttons(
+    box: QtWidgets.QDialogButtonBox,
+    accept_text: str = "Сохранить",
+    reject_text: str = "Отмена",
+) -> None:
+    """Локализует стандартные кнопки Ok/Cancel в QDialogButtonBox понятными глаголами."""
+    ok_btn = box.button(QtWidgets.QDialogButtonBox.StandardButton.Ok)
+    if ok_btn is not None:
+        ok_btn.setText(accept_text)
+    cancel_btn = box.button(QtWidgets.QDialogButtonBox.StandardButton.Cancel)
+    if cancel_btn is not None:
+        cancel_btn.setText(reject_text)
+
+
 def baseline_temp(
     data_temp: Sequence[float] | np.ndarray,
     data_dta: Sequence[float] | np.ndarray,

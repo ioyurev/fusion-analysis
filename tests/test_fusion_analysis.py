@@ -392,3 +392,150 @@ def test_restore_analysis_state_handles_newer_baseline_and_version_check() -> No
     assert len(seg.peaks) == 1
     first_peak, *_ = seg.peaks
     assert len(first_peak.onset_lines) == 1
+
+
+def test_dialog_cancel_and_title_star_and_main_window_guards(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import sys
+
+    from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QWidget
+
+    from fusion_analysis.main_window import MainWindow
+    from fusion_analysis.measurement_data import ThermalType
+    from fusion_analysis.plotter import Plotter
+    from fusion_analysis.segment_properties_window import (
+        OnsetPropertiesWindow,
+        SegmentPropertiesWindow,
+    )
+
+    _app = QApplication.instance() or QApplication(sys.argv)
+    host = QWidget()
+    plotter = Plotter(host, scale=1.0)
+    plotter.units = {"Time": "min", "Temp.": "°C", "DTA": "mV"}
+    t_min = np.linspace(0.0, 10.0, 101)
+    seg = plotter.addSegment(
+        df={
+            "Time": t_min,
+            "Temp.": 100.0 + 50.0 * t_min,
+            "DTA": np.exp(-((t_min - 5.0) ** 2) / 0.5),
+        },
+        index=0,
+        thermal_type=ThermalType.HEAT,
+        temp_axis="Temp.",
+    )
+    peak = seg.addPeak(t1=2.0, t2=8.0, baseline_type=0)
+    onset = peak.onset(t1=3.0, t2=5.0, is_onset=True)
+    orig_label_enabled = onset.label_enabled
+    orig_temp_enabled = onset.label_temp_enabled
+
+    dlg_onset = OnsetPropertiesWindow(onsetline=onset)
+    dlg_onset.checkbox_label.setChecked(not orig_label_enabled)
+    dlg_onset.checkbox_temp.setChecked(not orig_temp_enabled)
+    monkeypatch.setattr(QDialog, "exec", lambda _self: QDialog.DialogCode.Rejected)
+    assert dlg_onset.exec() == QDialog.DialogCode.Rejected
+    assert onset.label_enabled is orig_label_enabled
+    assert onset.label_temp_enabled is orig_temp_enabled
+
+    dlg_seg = SegmentPropertiesWindow(segment=seg)
+    dlg_seg.setWindowTitle(f"{dlg_seg._base_title} *")
+    from PySide6.QtGui import QColor
+    from PySide6.QtWidgets import QColorDialog
+
+    monkeypatch.setattr(QColorDialog, "getColor", lambda _self: QColor("#123456"))
+    dlg_seg.change_color()
+    dlg_seg.change_color()
+    assert dlg_seg.windowTitle().count("*") == 1
+
+    fusa_future = tmp_path / "future.fusa"
+    rec = MeasurementRecord(
+        manifest=MeasurementManifest(
+            sample="FutureSample",
+            software_version="99.0.0",
+            channels=[
+                ChannelDescriptor(column="time", label="Время", unit="s"),
+                ChannelDescriptor(column="temperature", label="Температура", unit="°C"),
+                ChannelDescriptor(column="dta", label="ДТА", unit="mV"),
+            ],
+            analysis_state={
+                "segments": [
+                    {
+                        "curves": {
+                            "DTA": {
+                                "peaks": [{"t1": 0.1, "t2": 0.5, "baseline_type": 99}]
+                            }
+                        }
+                    }
+                ]
+            },
+        ),
+        data={
+            "time": t_min * 60.0,
+            "temperature": 100.0 + 50.0 * t_min,
+            "dta": np.exp(-((t_min - 5.0) ** 2) / 0.5),
+        },
+    )
+    save_fus(rec, fusa_future)
+
+    captured_warnings: list[str] = []
+
+    def _fake_warning(
+        _parent: QWidget | None,
+        _title: str,
+        text: str,
+    ) -> QMessageBox.StandardButton:
+        captured_warnings.append(text)
+        return QMessageBox.StandardButton.Ok
+
+    monkeypatch.setattr(QMessageBox, "warning", _fake_warning)
+
+    win = MainWindow(scale=1.0)
+    try:
+        win.measurement_data = load_fusion_measurement(fusa_future)
+        win.init_measurement()
+        assert len(captured_warnings) == 1
+        warning_text, *_ = captured_warnings
+        assert "99.0.0" in warning_text
+        assert "baseline_type" in warning_text or "пропущен" in warning_text
+        assert win.action_open.isEnabled()
+        assert win.menu_import.isEnabled()
+        assert "*" not in win.windowTitle()
+
+        # Взаимная блокировка кнопок тулбара при открытии инструмента Peak
+        win.plotter.select_curve_directly(win.plotter.segments_dta[0])  # noqa: MI001
+        win.sync_toolbar_enabled()
+        win.on_click_peaktool_start()
+        for btn in (
+            win.btn_shiftsegment,
+            win.btn_split,
+            win.btn_peaktool,
+            win.btn_onsettool,
+            win.btn_endtool,
+            win.btn_smoothtool,
+            win.btn_derivtool,
+        ):
+            assert not btn.isEnabled()
+        win.on_click_peaktool_done(apply=False)
+        assert win.btn_peaktool.isEnabled()
+        assert win.btn_smoothtool.isEnabled()
+
+        # Автопереключение на Time при Split и возврат прежней оси при отмене
+        win.combobox_xaxis.setCurrentText("Temp.")
+        win.on_click_splittool_start()
+        assert win.combobox_xaxis.currentText() == "Time"
+        win.on_click_splittool_done(apply=False)
+        assert win.combobox_xaxis.currentText() == "Temp."
+
+        # Защита от потери несохранённых изменений при закрытии файла
+        win.set_dirty(True)
+        assert "*" in win.windowTitle()
+        monkeypatch.setattr(QMessageBox, "exec", lambda _self: 0)
+        monkeypatch.setattr(QMessageBox, "clickedButton", lambda _self: None)
+        win.on_click_close()
+        assert win.measurement_is_opened
+        win.set_dirty(False)
+        win.on_click_close()
+        assert not win.measurement_is_opened
+    finally:
+        win.close()
