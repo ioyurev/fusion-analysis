@@ -7,7 +7,13 @@ from fusion_common import is_newer_version
 from loguru import logger as log
 from PySide6 import QtWidgets
 
-from fusion_analysis.config import DEFAULT_CONFIG_PATH, write_config
+from fusion_analysis.config import (
+    DEFAULT_CONFIG_PATH,
+    get_last_dir,
+    record_recent_file,
+    set_last_dir,
+    write_config,
+)
 from fusion_analysis.config_window import ConfigWindow
 from fusion_analysis.custom_widgets import ask_mass, layoutSetEnabled
 from fusion_analysis.helpers import error_message, warning_message
@@ -24,7 +30,28 @@ from fusion_analysis.measurement_data import classify_segment_thermal_type
 from fusion_analysis.version import VERSION
 
 if TYPE_CHECKING:
+    from typing import Any
+
     from fusion_analysis.main_window import MainWindow
+
+
+def format_passport_html(info: dict[str, Any]) -> str:
+    """Форматирует карточку паспорта, выводя только заполненные поля."""
+    mass = info.get("sample_mass_mg")
+    fields = [
+        ("Образец", str(info.get("sample") or "").strip()),
+        ("Прибор", str(info.get("instrument") or "").strip()),
+        ("Масса", f"{mass} мг" if mass else ""),
+        ("Тигель", str(info.get("crucible") or "").strip()),
+        ("Атмосфера", str(info.get("atmosphere") or "").strip()),
+        ("Оператор", str(info.get("operator") or "").strip()),
+    ]
+    parts = [
+        f'<span style="color:#64748B;">{label}:</span> <b>{val}</b>'
+        for label, val in fields
+        if val
+    ]
+    return "<br>".join(parts) if parts else "Паспорт не заполнен"
 
 
 def confirm_save_if_dirty(win: MainWindow, action_label: str) -> bool:
@@ -61,12 +88,17 @@ def save_analysis(win: MainWindow, *, save_as: bool = False) -> None:
         target = pick_save_fusa_path(
             source_path=win.current_fusa_path or win.measurement_data.source_path,
             parent=win,
+            start_dir=get_last_dir(win.config, "save_fusa"),
         )
     if target is None:
         return
     try:
         saved = save_measurement_analysis(win.measurement_data, target)
         win.current_fusa_path = saved
+        set_last_dir(win.config, "save_fusa", saved)
+        record_recent_file(win.config, saved)
+        write_config(win.config)
+        win.empty_state.set_recent_files(win.config.recent_files)
         win.set_dirty(False)
         log.bind(
             target_path=str(saved),
@@ -115,40 +147,36 @@ def close_measurement_internal(win: MainWindow) -> None:
     win.combobox_xaxis.clear()
     win.plotter.on_close()
     win.checkbox_exo_up.setVisible(False)
+    win.lbl_passport.setText("Паспорт: файл не открыт")
+    win.plot_stack.setCurrentIndex(0)
+    win.empty_state.set_recent_files(win.config.recent_files)
     log.bind(path=closed_path).info("Closed measurement")
 
 
-def open_measurement(
+def open_measurement_path(
     win: MainWindow,
+    path: Path,
     source: ImportSource = ImportSource.FUSION,
 ) -> None:
-    if not confirm_save_if_dirty(win, "открыть другой файл"):
-        return
-    path: Path | None = None
-    if source is ImportSource.FUSION:
-        path = pick_open_measurement_path(win)
-    else:
-        file_name, _ = QtWidgets.QFileDialog.getOpenFileName(  # noqa: PU001
-            win,
-            "Открыть текстовый файл",
-            "",
-            "Текстовые файлы (*.txt);;Все файлы (*)",
-        )
-        if file_name:
-            path = Path(file_name)
-
-    if path is None or not path.exists():
+    if not path.is_file():
+        warning_message(f"Файл не найден:\n{path}")
         return
     try:
         if source is ImportSource.FUSION:
             new_data = load_fusion_measurement(path)
+            set_last_dir(win.config, "open_measurement", path)
+            record_recent_file(win.config, path)
         elif source is ImportSource.NETZSCH:
             new_data = import_netzsch_txt(path)
+            set_last_dir(win.config, "import_txt", path)
         else:
             mass_val = ask_mass(win)
             if mass_val is None:
                 return
             new_data = import_setaram_txt(path, startmass=mass_val)
+            set_last_dir(win.config, "import_txt", path)
+        write_config(win.config)
+        win.empty_state.set_recent_files(win.config.recent_files)
     except Exception as exc:  # noqa: BLE001
         error_message(f"Не удалось открыть измерение: {exc}")
         log.opt(exception=True).bind(
@@ -167,6 +195,30 @@ def open_measurement(
         log.opt(exception=True).bind(
             path=str(path), source=str(source), error=repr(exc)
         ).error("Failed to initialize measurement UI")
+
+
+def open_measurement(
+    win: MainWindow,
+    source: ImportSource = ImportSource.FUSION,
+) -> None:
+    if not confirm_save_if_dirty(win, "открыть другой файл"):
+        return
+    path: Path | None = None
+    if source is ImportSource.FUSION:
+        path = pick_open_measurement_path(
+            win, start_dir=get_last_dir(win.config, "open_measurement")
+        )
+    else:
+        file_name, _ = QtWidgets.QFileDialog.getOpenFileName(  # noqa: PU001
+            win,
+            "Открыть текстовый файл",
+            get_last_dir(win.config, "import_txt"),
+            "Текстовые файлы (*.txt);;Все файлы (*)",
+        )
+        if file_name:
+            path = Path(file_name)
+    if path is not None:
+        open_measurement_path(win, path, source=source)
 
 
 def open_config_dialog(win: MainWindow) -> None:
@@ -205,13 +257,9 @@ def init_measurement(win: MainWindow) -> None:
     op = info.get("operator") or "—"
     inst = info.get("instrument") or "—"
     mass = info.get("sample_mass_mg")
-    mass_s = f"{mass} мг" if mass else "—"
     cruc = info.get("crucible") or "—"
     atm = info.get("atmosphere") or "—"
-    win.lbl_passport.setText(
-        f"<b>Образец:</b> {smp} | <b>Прибор:</b> {inst} | <b>Масса:</b> {mass_s}<br>"
-        f"<b>Тигель:</b> {cruc} | <b>Атмосфера:</b> {atm} | <b>Оператор:</b> {op}"
-    )
+    win.lbl_passport.setText(format_passport_html(info))
     points_total = sum(
         len(seg.get("Time", [])) for seg in win.measurement_data.segments
     )
@@ -332,6 +380,7 @@ def init_measurement(win: MainWindow) -> None:
     win.on_pick_segment(False)
     win.on_pick_peak(False)
     win.menu_import.setEnabled(True)
+    win.plot_stack.setCurrentIndex(1)
     win.undo_stack.clear()
     win.sync_undo_actions()
     win.set_dirty(False)

@@ -15,11 +15,37 @@ if TYPE_CHECKING:
     from fusion_analysis.main_window import MainWindow
 
 
+def k_to_window_points(k_val: int) -> int:
+    """Переводит коэффициент окна sглаживания k из .fusa в число отсчётов."""
+    return 0 if int(k_val) <= 1 else 10 * int(k_val)
+
+
+def window_points_to_k(points: int) -> int:
+    """Переводит ширину окна сглаживания в отсчётах в коэффициент k для .fusa."""
+    pts = int(points)
+    return 1 if pts <= 10 else max(2, round(pts / 10))
+
+
 def sync_toolbar_enabled(win: MainWindow) -> None:
     has_curve = win.measurement_is_opened and (
         win.plotter.picked_curve is not None or win.plotter.picked_segment is not None
     )
     has_peak = win.measurement_is_opened and isinstance(win.plotter.picked_item, Peak)
+    curve_tip = (
+        ""
+        if has_curve
+        else " (сначала выберите кривую на графике или в списке сегментов)"
+    )
+    peak_tip = "" if has_peak else " (сначала выберите пик)"
+    win.btn_shiftsegment.setToolTip(f"Перемещение кривой по оси Y{curve_tip}")
+    win.btn_split.setToolTip(f"Разделить сегмент на два{curve_tip}")
+    win.btn_peaktool.setToolTip(f"Выделение пика{curve_tip}")
+    win.btn_smoothtool.setToolTip(f"Сглаживание выбранной кривой{curve_tip}")
+    win.btn_derivtool.setToolTip(
+        f"Построение 1-й и 2-й производной выбранной кривой{curve_tip}"
+    )
+    win.btn_onsettool.setToolTip(f"Найти начало пика{peak_tip}")
+    win.btn_endtool.setToolTip(f"Найти конец пика{peak_tip}")
     for btn in (
         win.btn_peaktool,
         win.btn_shiftsegment,
@@ -105,7 +131,7 @@ def start_smooth_tool(win: MainWindow) -> None:
     win.smooth_backup = dict(win.measurement_data.smoothing_windows)
     init_win = int(win.measurement_data.smoothing_windows.get(win.active_smooth_ch, 1))
     win.spinbox_smooth_win.blockSignals(True)
-    win.spinbox_smooth_win.setValue(max(1, init_win))
+    win.spinbox_smooth_win.setValue(k_to_window_points(init_win))
     win.spinbox_smooth_win.blockSignals(False)
     win.plotter.show_smoothing_ghost(win.active_smooth_ch)
     win.tab_widget.setVisible(True)
@@ -117,8 +143,9 @@ def on_smooth_win_changed(win: MainWindow, win_val: int) -> None:
     if not win.measurement_is_opened or not win.active_smooth_ch:
         return
     ch = win.active_smooth_ch
-    win.measurement_data.apply_channel_smoothing(ch, int(win_val))
-    win.plotter.apply_live_smoothing(ch, int(win_val))
+    k_val = window_points_to_k(win_val)
+    win.measurement_data.apply_channel_smoothing(ch, k_val)
+    win.plotter.apply_live_smoothing(ch, k_val)
 
 
 def finish_smooth_tool(win: MainWindow, apply: bool) -> None:

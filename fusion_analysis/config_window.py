@@ -2,7 +2,9 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from PySide6 import QtGui, QtWidgets
+from PySide6 import QtCore, QtGui, QtWidgets
+
+from fusion_analysis.helpers import configure_dialog_buttons
 
 if TYPE_CHECKING:
     from fusion_analysis.config import AnalysisConfig
@@ -21,7 +23,9 @@ class ConfigWindow(QtWidgets.QDialog):
     ) -> None:
         self.config = config.model_copy(deep=True)
         super().__init__(parent)
-        self.setWindowTitle("Настройки")
+        self._base_title = "Настройки"
+        self.setWindowTitle(self._base_title)
+        self.setWindowFlag(QtCore.Qt.WindowType.WindowCloseButtonHint, False)
         self.resize(440, 200)
         self.changes_are_made = False
 
@@ -58,6 +62,7 @@ class ConfigWindow(QtWidgets.QDialog):
             QtWidgets.QDialogButtonBox.StandardButton.Ok
             | QtWidgets.QDialogButtonBox.StandardButton.Cancel
         )
+        configure_dialog_buttons(btns, "Сохранить", "Отмена")
         btns.accepted.connect(self.accept)
         btns.rejected.connect(self.reject)
         grid.addWidget(btns, 5, 0, 1, 4)
@@ -107,4 +112,4 @@ class ConfigWindow(QtWidgets.QDialog):
     def set_changed(self) -> None:
         if not self.changes_are_made:
             self.changes_are_made = True
-            self.setWindowTitle(f"{self.windowTitle()} *")
+            self.setWindowTitle(f"{self._base_title} *")

@@ -11,6 +11,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 
 from fusion_analysis.config import APPDATA_PATH
 from fusion_analysis.custom_widgets import MySpinBox, load_asset_icon
+from fusion_analysis.empty_state import EmptyStateWidget
 from fusion_analysis.helpers import configure_dialog_buttons
 
 
@@ -22,9 +23,15 @@ class MainWindowUi(QtWidgets.QMainWindow):
         self.resize(1024, 768)
         central = QtWidgets.QWidget(self)
         self.setCentralWidget(central)
-        root_grid = QtWidgets.QGridLayout(central)
+        root_layout = QtWidgets.QHBoxLayout(central)
+        root_layout.setContentsMargins(6, 6, 6, 6)
+        self.main_splitter = QtWidgets.QSplitter(QtCore.Qt.Orientation.Horizontal)
+        root_layout.addWidget(self.main_splitter)
 
-        self.leftpanel = QtWidgets.QGridLayout()
+        left_container = QtWidgets.QWidget()
+        left_container.setMinimumWidth(220)
+        self.leftpanel = QtWidgets.QGridLayout(left_container)
+        self.leftpanel.setContentsMargins(0, 0, 4, 0)
         self.leftpanel.addWidget(
             QtWidgets.QLabel("<b>Настройки отображения графика</b>"), 0, 0, 1, 2
         )
@@ -42,10 +49,15 @@ class MainWindowUi(QtWidgets.QMainWindow):
         )
         self.treewidget_segments = QtWidgets.QTreeWidget()
         self.treewidget_segments.setHeaderHidden(True)
+        self.treewidget_segments.setContextMenuPolicy(
+            QtCore.Qt.ContextMenuPolicy.CustomContextMenu
+        )
         self.leftpanel.addWidget(self.treewidget_segments, 11, 0, 1, 2)
-        root_grid.addLayout(self.leftpanel, 0, 0)
+        self.main_splitter.addWidget(left_container)
 
-        self.rightpanel = QtWidgets.QGridLayout()
+        right_container = QtWidgets.QWidget()
+        self.rightpanel = QtWidgets.QGridLayout(right_container)
+        self.rightpanel.setContentsMargins(4, 0, 0, 0)
         self.toolbar = QtWidgets.QHBoxLayout()
         self.btn_shiftsegment = QtWidgets.QPushButton(
             load_asset_icon("shift.svg"), "Сдвиг"
@@ -165,14 +177,16 @@ class MainWindowUi(QtWidgets.QMainWindow):
         g_smooth = QtWidgets.QGridLayout(tab_smooth)
         self.lbl_smooth_target = QtWidgets.QLabel("Кривая: —")
         self.spinbox_smooth_win = QtWidgets.QSpinBox()
-        self.spinbox_smooth_win.setRange(1, 500)
-        self.spinbox_smooth_win.setValue(1)
+        self.spinbox_smooth_win.setRange(0, 5000)
+        self.spinbox_smooth_win.setSingleStep(10)
+        self.spinbox_smooth_win.setSpecialValueText("Выкл.")
+        self.spinbox_smooth_win.setValue(0)
         self.btn_smooth_reset = QtWidgets.QPushButton(
             resolve_ui_icon(
                 QtGui.QIcon.ThemeIcon.EditClear,
                 QtWidgets.QStyle.StandardPixmap.SP_DialogResetButton,
             ),
-            "Сбросить (1)",
+            "Сбросить",
         )
         self.buttonbox_smooth = QtWidgets.QDialogButtonBox(
             QtWidgets.QDialogButtonBox.StandardButton.Ok
@@ -180,7 +194,7 @@ class MainWindowUi(QtWidgets.QMainWindow):
         )
         configure_dialog_buttons(self.buttonbox_smooth, "Применить", "Отмена")
         g_smooth.addWidget(self.lbl_smooth_target, 0, 0)
-        g_smooth.addWidget(QtWidgets.QLabel("Окно сглаживания:"), 0, 1)
+        g_smooth.addWidget(QtWidgets.QLabel("Окно сглаживания (точек):"), 0, 1)
         g_smooth.addWidget(self.spinbox_smooth_win, 1, 1)
         g_smooth.addWidget(self.btn_smooth_reset, 1, 2)
         g_smooth.setColumnStretch(3, 1)
@@ -226,13 +240,23 @@ class MainWindowUi(QtWidgets.QMainWindow):
         g_shift.setColumnStretch(4, 1)
         g_shift.addWidget(self.buttonbox_shift, 2, 0, 1, 5)
         self.tab_widget.addTab(tab_shift, "Shift")
-        self.rightpanel.addWidget(self.tab_widget, 3, 0)
-
+        self.plot_stack = QtWidgets.QStackedWidget()
+        self.empty_state = EmptyStateWidget(self)
+        plot_page = QtWidgets.QWidget()
+        plot_page_layout = QtWidgets.QVBoxLayout(plot_page)
+        plot_page_layout.setContentsMargins(0, 0, 0, 0)
+        plot_page_layout.addWidget(self.tab_widget)
         self.plotLayout = QtWidgets.QVBoxLayout()
-        self.rightpanel.addLayout(self.plotLayout, 4, 0)
-        self.rightpanel.setRowStretch(4, 1)
-        root_grid.addLayout(self.rightpanel, 0, 1)
-        root_grid.setColumnStretch(1, 1)
+        plot_page_layout.addLayout(self.plotLayout, 1)
+        self.plot_stack.addWidget(self.empty_state)
+        self.plot_stack.addWidget(plot_page)
+        self.plot_stack.setCurrentIndex(0)
+        self.rightpanel.addWidget(self.plot_stack, 3, 0)
+        self.rightpanel.setRowStretch(3, 1)
+        self.main_splitter.addWidget(right_container)
+        self.main_splitter.setStretchFactor(0, 0)
+        self.main_splitter.setStretchFactor(1, 1)
+        self.main_splitter.setSizes([290, 734])
 
         st = QtWidgets.QStyle.StandardPixmap
         ti = QtGui.QIcon.ThemeIcon
@@ -351,12 +375,23 @@ class MainWindowUi(QtWidgets.QMainWindow):
         self.menu_help.addAction(self.action_about)
 
     def update_selector_labels(self, xaxis: str) -> None:
+        unit = ""
+        plotter = getattr(self, "plotter", None)
+        if plotter is not None:
+            unit = str(plotter.get_units(xaxis))
         if xaxis == "Time":
             l1, l2 = "t₁, мин", "t₂, мин"
         elif xaxis == "Temp.":
             l1, l2 = "T₁, °C", "T₂, °C"
+        elif xaxis == "Mass":
+            u_m = unit or "%"
+            l1, l2 = f"m₁, {u_m}", f"m₂, {u_m}"
+        elif xaxis == "EMF":
+            u_e = unit or "мВ"
+            l1, l2 = f"E₁, {u_e}", f"E₂, {u_e}"
         else:
-            l1, l2 = "E₁, мВ", "E₂, мВ"
+            suffix = f", {unit}" if unit else ""
+            l1, l2 = f"X₁{suffix}", f"X₂{suffix}"
         self.label_T1.setText(l1)
         self.label_T2.setText(l2)
         self.lbl_onset_x1.setText(l1)

@@ -35,8 +35,8 @@ if TYPE_CHECKING:
 def test_config_roundtrip_fixes_color_slice_bug(tmp_path: Path) -> None:
     cfg_file = tmp_path / "config.json"
     cfg = read_config(cfg_file)
-    assert cfg.Plotter.default_heat_color == [1.0, 0.0, 0.0]
-    assert cfg.Plotter.default_cool_color == [0.0, 0.0, 1.0]
+    assert cfg.Plotter.default_heat_color == [0.851, 0.275, 0.059]
+    assert cfg.Plotter.default_cool_color == [0.008, 0.518, 0.78]
 
     cfg.Plotter.default_heat_color = [0.5, 0.25, 0.75]
     write_config(cfg, path=cfg_file)
@@ -614,6 +614,54 @@ def test_undo_redo_split_peak_and_shift_persists_across_xaxis(
         assert len(win.plotter.segments_dta) == 1
         win.on_click_redo()
         assert len(win.plotter.segments_dta) == 2
+    finally:
+        win.set_dirty(False)
+        win.close()
+
+
+def test_g4_smoothing_units_recent_files_passport_and_empty_state(
+    tmp_path: Path,
+) -> None:
+    import sys
+
+    from PySide6.QtWidgets import QApplication
+
+    from fusion_analysis.config import (
+        AnalysisConfig,
+        get_last_dir,
+        record_recent_file,
+        set_last_dir,
+    )
+    from fusion_analysis.main_window import MainWindow
+    from fusion_analysis.main_window_tools import k_to_window_points, window_points_to_k
+    from fusion_analysis.session_controller import format_passport_html
+
+    for k_val in (1, 2, 3, 5, 10):
+        assert window_points_to_k(k_to_window_points(k_val)) == k_val
+    assert k_to_window_points(1) == 0
+    assert k_to_window_points(3) == 30
+
+    cfg = AnalysisConfig()
+    for i in range(7):
+        f = tmp_path / f"s{i}.fus"
+        f.write_bytes(b"x")
+        record_recent_file(cfg, f)
+    assert len(cfg.recent_files) == 5
+    first_recent, *_ = cfg.recent_files
+    assert first_recent.endswith("s6.fus")
+    set_last_dir(cfg, "open_measurement", tmp_path / "s0.fus")
+    assert get_last_dir(cfg, "open_measurement") == str(tmp_path)
+
+    passport_html = format_passport_html({"sample": "SmS", "operator": ""})
+    assert "SmS" in passport_html
+    assert "Оператор" not in passport_html
+
+    _app = QApplication.instance() or QApplication(sys.argv)
+    win = MainWindow(scale=1.0)
+    try:
+        assert win.plot_stack.currentIndex() == 0
+        win.update_selector_labels("Mass")
+        assert "m₁" in win.label_T1.text()
     finally:
         win.set_dirty(False)
         win.close()

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from fusion_common import (
@@ -36,8 +37,6 @@ from fusion_analysis.version import VERSION
 from fusion_analysis.video_overlay.tab import VideoOverlayTab
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from fusion_analysis.measurement_data import MeasurementData
 
 
@@ -185,7 +184,7 @@ class MainWindow(MainWindowUi):
             lambda val: tools.on_smooth_win_changed(self, val)
         )
         self.btn_smooth_reset.clicked.connect(
-            lambda: self.spinbox_smooth_win.setValue(1)
+            lambda: self.spinbox_smooth_win.setValue(0)
         )
         self.buttonbox_smooth.accepted.connect(
             lambda: self.on_click_smoothtool_done(apply=True)
@@ -273,6 +272,21 @@ class MainWindow(MainWindowUi):
         self.treewidget_segments.itemSelectionChanged.connect(
             self.on_treewidget_selection_changed
         )
+        self.treewidget_segments.customContextMenuRequested.connect(
+            self._on_tree_context_menu
+        )
+        self.empty_state.open_requested.connect(
+            lambda: self.on_click_open(source=ImportSource.FUSION)
+        )
+        self.empty_state.import_netzsch_requested.connect(
+            lambda: self.on_click_open(source=ImportSource.NETZSCH)
+        )
+        self.empty_state.import_setaram_requested.connect(
+            lambda: self.on_click_open(source=ImportSource.SETARAM)
+        )
+        self.empty_state.recent_selected.connect(self._open_recent_path)
+        self.empty_state.set_recent_files(self.config.recent_files)
+        self.setAcceptDrops(True)
 
         self.measurement_is_opened = False
         self.comboboxes_is_set = False
@@ -529,18 +543,49 @@ class MainWindow(MainWindowUi):
                 self.on_pick_segment(True)
                 self.on_pick_peak(False)
                 self.treewidget_handler.select_curve_item(item)
-            case Peak():
+            case Peak() | OnsetLine():
                 self.on_pick_segment(False)
-                self.on_pick_peak(True)
-                self.treewidget_segments.blockSignals(True)
-                self.treewidget_segments.clearSelection()
-                self.treewidget_segments.blockSignals(False)
+                self.on_pick_peak(isinstance(item, Peak))
+                self.treewidget_handler.select_artist_item(item)
             case None:
                 self.on_pick_segment(False)
                 self.on_pick_peak(False)
                 self.treewidget_segments.blockSignals(True)
                 self.treewidget_segments.clearSelection()
                 self.treewidget_segments.blockSignals(False)
+
+    def _open_recent_path(self, raw_path: str) -> None:
+        if sessions.confirm_save_if_dirty(self, "открыть другой файл"):
+            sessions.open_measurement_path(
+                self, Path(raw_path), source=ImportSource.FUSION
+            )
+
+    def _on_tree_context_menu(self, pos: QtCore.QPoint) -> None:
+        item = self.treewidget_segments.itemAt(pos)
+        if isinstance(item, (CurveItem, PeakItem, OnsetItem)):
+            self.cm_popup(
+                (item.artist, self.treewidget_segments.viewport().mapToGlobal(pos))
+            )
+
+    def dragEnterEvent(self, event: QtGui.QDragEnterEvent) -> None:
+        supported = {".fus", ".fusa", ".vtaz", ".tda", ".fus-mdt", ".fus-fmdt"}
+        if event.mimeData().hasUrls() and any(
+            Path(u.toLocalFile()).suffix.lower() in supported
+            for u in event.mimeData().urls()
+        ):
+            event.acceptProposedAction()
+            return
+        super().dragEnterEvent(event)
+
+    def dropEvent(self, event: QtGui.QDropEvent) -> None:
+        supported = {".fus", ".fusa", ".vtaz", ".tda", ".fus-mdt", ".fus-fmdt"}
+        for url in event.mimeData().urls():
+            candidate = Path(url.toLocalFile())
+            if candidate.suffix.lower() in supported and candidate.is_file():
+                self._open_recent_path(str(candidate))
+                event.acceptProposedAction()
+                return
+        super().dropEvent(event)
 
     def on_split_done(self, _tpl: tuple[SegmentDTA, SegmentDTA, int]) -> None:
         self.treewidget_handler.on_split()

@@ -291,12 +291,22 @@ class TreeWidgetHandler(QtCore.QObject):
         self.has_massdata = False
 
     def select_curve_item(self, curve: CurveSegment) -> None:
+        self.select_artist_item(curve)
+
+    def select_artist_item(self, artist: object) -> None:
         self.widget.blockSignals(True)
         self.widget.clearSelection()
-        key = (curve.parent_segment.index, curve.channel_name)
-        c_item = self.curve_items.get(key)
-        if c_item is not None:
-            c_item.setSelected(True)
+        it = QtWidgets.QTreeWidgetItemIterator(self.widget)
+        while it.value() is not None:
+            node = it.value()
+            if (
+                isinstance(node, (SegmentItem, CurveItem, PeakItem, OnsetItem))
+                and node.artist is artist
+            ):
+                node.setSelected(True)
+                self.widget.scrollToItem(node)
+                break
+            it += 1
         self.widget.blockSignals(False)
 
     def init(self, segments: list[SegmentDTA], has_massdata: bool) -> None:

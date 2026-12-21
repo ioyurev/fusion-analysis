@@ -13,12 +13,34 @@ if TYPE_CHECKING:
 class PlotterSettings(BaseModel):
     autocolor: bool = False
     antialias: bool = True
-    default_heat_color: list[float] = Field(default_factory=lambda: [1.0, 0.0, 0.0])
-    default_cool_color: list[float] = Field(default_factory=lambda: [0.0, 0.0, 1.0])
+    default_heat_color: list[float] = Field(
+        default_factory=lambda: [0.851, 0.275, 0.059]
+    )
+    default_cool_color: list[float] = Field(
+        default_factory=lambda: [0.008, 0.518, 0.78]
+    )
 
 
 class AnalysisConfig(BaseModel):
     Plotter: PlotterSettings = Field(default_factory=PlotterSettings)
+    recent_files: list[str] = Field(default_factory=list)
+    last_dirs: dict[str, str] = Field(default_factory=dict)
+
+
+def get_last_dir(cfg: AnalysisConfig, key: str) -> str:
+    folder = cfg.last_dirs.get(key, "")
+    return folder or ""
+
+
+def set_last_dir(cfg: AnalysisConfig, key: str, path: Path) -> None:
+    target = path if path.is_dir() else path.parent
+    cfg.last_dirs[key] = str(target)
+
+
+def record_recent_file(cfg: AnalysisConfig, path: Path, max_items: int = 5) -> None:
+    resolved = str(path.resolve())
+    deduped = [p for p in cfg.recent_files if p != resolved]
+    cfg.recent_files = [resolved, *deduped][: max(1, max_items)]
 
 
 APPDATA_PATH: Final[Path] = get_appdata_path("fusion-analysis")
