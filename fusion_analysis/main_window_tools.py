@@ -8,7 +8,12 @@ from PySide6 import QtWidgets
 from fusion_analysis import undo
 from fusion_analysis.custom_widgets import layoutSetEnabled
 from fusion_analysis.helpers import warning_message
+from fusion_analysis.measurement_data import display_channel_name
 from fusion_analysis.peak_items import OnsetLine, Peak
+from fusion_analysis.plot_canvas import (
+    get_combobox_channel_key,
+    set_combobox_channel_key,
+)
 from fusion_analysis.segment import CurveSegment
 
 if TYPE_CHECKING:
@@ -127,7 +132,9 @@ def start_smooth_tool(win: MainWindow) -> None:
         return
     win.active_smooth_ch = curve.channel_name
     win.pending_snapshot = undo.capture_snapshot(win)
-    win.lbl_smooth_target.setText(f"<b>Кривая:</b> {win.active_smooth_ch}")
+    win.lbl_smooth_target.setText(
+        f"<b>Кривая:</b> {display_channel_name(win.active_smooth_ch)}"
+    )
     win.smooth_backup = dict(win.measurement_data.smoothing_windows)
     init_win = int(win.measurement_data.smoothing_windows.get(win.active_smooth_ch, 1))
     win.spinbox_smooth_win.blockSignals(True)
@@ -201,7 +208,9 @@ def start_deriv_tool(win: MainWindow) -> None:
         else set()
     )
     win.preview_deriv_col = ""
-    win.lbl_deriv_target.setText(f"<b>Исходная кривая:</b> {win.active_deriv_ch}")
+    win.lbl_deriv_target.setText(
+        f"<b>Исходная кривая:</b> {display_channel_name(win.active_deriv_ch)}"
+    )
     win.tab_widget.setVisible(True)
     win.tab_widget.setCurrentIndex(4)
     set_toolbar_mode(win, True)
@@ -213,7 +222,7 @@ def finish_deriv_tool(win: MainWindow, apply: bool) -> None:
         if win.pending_snapshot is not None:
             win.undo_stack.push_before_change(win.pending_snapshot)
             win.sync_undo_actions()
-        x_col = win.combobox_xaxis.currentText() or "Time"
+        x_col = get_combobox_channel_key(win.combobox_xaxis) or "Time"
         order = 2 if win.combobox_derivative_order.currentIndex() == 1 else 1
         d_col = win.measurement_data.compute_derivative_channel(
             y_col=win.active_deriv_ch, x_col=x_col, order=order
@@ -239,12 +248,12 @@ def start_split_tool(win: MainWindow) -> None:
     if win.plotter.picked_segment is None:
         warning_message("Сегмент не выбран.")
         return
-    current_x = win.combobox_xaxis.currentText()
+    current_x = get_combobox_channel_key(win.combobox_xaxis)
     if current_x != "Time":
         win.split_prev_xaxis = current_x
-        win.combobox_xaxis.setCurrentText("Time")
+        set_combobox_channel_key(win.combobox_xaxis, "Time")
         win.statusBar().showMessage(
-            "Ось абсцисс переключена на Time для разделения сегмента", 4000
+            "Ось абсцисс переключена на Время для разделения сегмента", 4000
         )
     else:
         win.split_prev_xaxis = None
@@ -263,8 +272,8 @@ def finish_split_tool(win: MainWindow, apply: bool) -> None:
     set_toolbar_mode(win, False)
     prev_x = win.split_prev_xaxis
     win.split_prev_xaxis = None
-    if not apply and prev_x and win.combobox_xaxis.currentText() != prev_x:
-        win.combobox_xaxis.setCurrentText(prev_x)
+    if not apply and prev_x and get_combobox_channel_key(win.combobox_xaxis) != prev_x:
+        set_combobox_channel_key(win.combobox_xaxis, prev_x)
     if apply:
         win.set_dirty(True)
     win.treewidget_paused = False
@@ -324,7 +333,9 @@ def start_shift_tool(win: MainWindow) -> None:
     win.active_shift_curve = curve
     win.shift_backup_offset = curve.y_offset
     win.pending_snapshot = undo.capture_snapshot(win)
-    win.lbl_shift_target.setText(f"<b>Кривая:</b> {curve.channel_name}")
+    win.lbl_shift_target.setText(
+        f"<b>Кривая:</b> {display_channel_name(curve.channel_name)}"
+    )
     win.lbl_shift_unit.setText(win.plotter.get_units(curve.channel_name))
     win.spinbox_shift_dy.blockSignals(True)
     win.spinbox_shift_dy.setValue(curve.y_offset)

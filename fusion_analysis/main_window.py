@@ -28,8 +28,9 @@ from fusion_analysis.custom_widgets import (
 )
 from fusion_analysis.importers import ImportSource
 from fusion_analysis.main_window_ui import MainWindowUi
+from fusion_analysis.measurement_data import display_channel_name
 from fusion_analysis.peak_items import MyAnn, OnsetLine, Peak
-from fusion_analysis.plot_canvas import PlotterControls
+from fusion_analysis.plot_canvas import PlotterControls, get_combobox_channel_key
 from fusion_analysis.plotter import Plotter
 from fusion_analysis.segment import CurveSegment, SegmentDTA
 from fusion_analysis.segment_properties_window import SummaryTableDialog
@@ -431,7 +432,7 @@ class MainWindow(MainWindowUi):
 
     def on_combobox_changed(self, _index: int) -> None:
         if self.comboboxes_is_set:
-            self.update_selector_labels(self.combobox_xaxis.currentText())
+            self.update_selector_labels(get_combobox_channel_key(self.combobox_xaxis))
             self.plotter.updateAxes()
 
     def on_treewidget_selection_changed(self) -> None:
@@ -482,13 +483,20 @@ class MainWindow(MainWindowUi):
         obj, pos = tpl
         match obj:
             case CurveSegment():
-                name = f"Кривая {obj.channel_name} (Сегмент {obj.parent_segment.index})"
+                ch_disp = display_channel_name(obj.channel_name)
+                name = f"Кривая {ch_disp} (Сегмент {obj.parent_segment.index})"
                 self.cm_remove.setVisible(bool(obj.is_derivative))
             case Peak():
                 name = f"Пик {obj.area}"
                 self.cm_remove.setVisible(True)
             case OnsetLine():
-                name = f"{obj.t}: {obj.info}"
+                t_val = obj.info.get(obj.temp_axis)
+                t_u = obj.units.get(obj.temp_axis, "")
+                name = (
+                    f"{obj.t}: {t_val:.2f} {t_u}".strip()
+                    if t_val is not None
+                    else obj.t
+                )
                 self.cm_remove.setVisible(True)
             case _:
                 return

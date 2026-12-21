@@ -520,12 +520,20 @@ def test_dialog_cancel_and_title_star_and_main_window_guards(
         assert win.btn_peaktool.isEnabled()
         assert win.btn_smoothtool.isEnabled()
 
+        from fusion_analysis.measurement_data import display_channel_name
+        from fusion_analysis.plot_canvas import (
+            get_combobox_channel_key,
+            set_combobox_channel_key,
+        )
+
         # Автопереключение на Time при Split и возврат прежней оси при отмене
-        win.combobox_xaxis.setCurrentText("Temp.")
+        set_combobox_channel_key(win.combobox_xaxis, "Temp.")
+        assert win.combobox_xaxis.currentText() == "Температура"
+        assert display_channel_name("d(DTA)/d(Time)") == "d(ДТА)/d(Время)"
         win.on_click_splittool_start()
-        assert win.combobox_xaxis.currentText() == "Time"
+        assert get_combobox_channel_key(win.combobox_xaxis) == "Time"
         win.on_click_splittool_done(apply=False)
-        assert win.combobox_xaxis.currentText() == "Temp."
+        assert get_combobox_channel_key(win.combobox_xaxis) == "Temp."
 
         # Защита от потери несохранённых изменений при закрытии файла
         win.set_dirty(True)
@@ -588,7 +596,9 @@ def test_undo_redo_split_peak_and_shift_persists_across_xaxis(
         assert shifted_seg.y_offset == pytest.approx(2.5)
         assert win.action_undo.isEnabled()
 
-        win.combobox_xaxis.setCurrentText("Temp.")
+        from fusion_analysis.plot_canvas import set_combobox_channel_key
+
+        set_combobox_channel_key(win.combobox_xaxis, "Temp.")
         shifted_seg, *_ = win.plotter.segments_dta
         assert shifted_seg.y_offset == pytest.approx(2.5)
 
@@ -602,7 +612,7 @@ def test_undo_redo_split_peak_and_shift_persists_across_xaxis(
         assert redone_seg.y_offset == pytest.approx(2.5)
 
         # Split -> Undo восстанавливает 1 сегмент -> Redo возвращает 2 сегмента
-        win.combobox_xaxis.setCurrentText("Time")
+        set_combobox_channel_key(win.combobox_xaxis, "Time")
         seg_cur, *_ = win.plotter.segments_dta
         win.plotter.select_curve_directly(seg_cur)
         win.on_click_splittool_start()

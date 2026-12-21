@@ -11,9 +11,20 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from . import analysis_state as state_io
 from . import plot_canvas as canvas_mod
 from .helpers import centered_moving_average, compute_padded_limits
-from .measurement_data import SegmentTable, ThermalType, raw_key_for
+from .measurement_data import (
+    SegmentTable,
+    ThermalType,
+    display_channel_name,
+    raw_key_for,
+)
 from .peak_items import MyAnn, OnsetLine, Peak
-from .plot_canvas import PickedArtist, PlotCanvas, PlotterControls, Selector
+from .plot_canvas import (
+    PickedArtist,
+    PlotCanvas,
+    PlotterControls,
+    Selector,
+    get_combobox_channel_key,
+)
 from .plot_items import to_qcolor
 from .segment import CurveSegment, SegmentDTA
 
@@ -132,24 +143,28 @@ class Plotter(QtCore.QObject):
         ) or "Time"
         x_u = self.get_units(xaxis)
         p_main = self.main_vb.mapSceneToView(scene_pos)
-        parts = [f"{xaxis}={p_main.x():.2f} {x_u}".strip()]
+        parts = [f"{display_channel_name(xaxis)}={p_main.x():.2f} {x_u}".strip()]
         if self.segments_dta:
             y_u = self.get_units(self.current_yaxis)
-            parts.append(f"{self.current_yaxis}={p_main.y():.3f} {y_u}".strip())
+            y_lbl = display_channel_name(self.current_yaxis)
+            parts.append(f"{y_lbl}={p_main.y():.3f} {y_u}".strip())
             for ch_name, (ax, vb) in self.extra_axes.items():
                 if ax.isVisible():
                     pt = vb.mapSceneToView(scene_pos)
                     u_s = self.get_units(ch_name)
-                    parts.append(f"{ch_name}={pt.y():.3f} {u_s}".strip())
+                    parts.append(
+                        f"{display_channel_name(ch_name)}={pt.y():.3f} {u_s}".strip()
+                    )
         self.lbl_coords.setText(" | ".join(parts))
 
     def _ensure_channel_axis(
         self, channel_name: str, color_hex: str = "#64748B"
     ) -> tuple[pg.AxisItem, pg.ViewBox]:
+        disp_name = display_channel_name(channel_name)
+        u_s = self.get_units(channel_name)
+        lbl = f"{disp_name}, {u_s}" if u_s else disp_name
         if channel_name in self.extra_axes:
             ax, vb = self.extra_axes[channel_name]  # noqa: PU001
-            u_s = self.get_units(channel_name)
-            lbl = f"{channel_name}, {u_s}" if u_s else channel_name
             ax.setLabel(lbl, color=color_hex)
             return ax, vb
 
@@ -167,8 +182,6 @@ class Plotter(QtCore.QObject):
         fg_hex = "#CBD5E1" if is_dark else "#1E293B"
         ax.setPen(fg_hex)
         ax.setTextPen(fg_hex)
-        u_s = self.get_units(channel_name)
-        lbl = f"{channel_name}, {u_s}" if u_s else channel_name
         ax.setLabel(lbl, color=color_hex)
         vb.setGeometry(self.main_vb.sceneBoundingRect())
         self.extra_axes[channel_name] = (ax, vb)
@@ -342,7 +355,9 @@ class Plotter(QtCore.QObject):
         self._update_exo_pos()
 
     def set_xlabel(self, xaxis: str) -> None:
-        self.main_plot.setLabel("bottom", f"{xaxis}, {self.get_units(xaxis)}")
+        disp = display_channel_name(xaxis)
+        unit = self.get_units(xaxis)
+        self.main_plot.setLabel("bottom", f"{disp}, {unit}" if unit else disp)
 
     def get_units(self, axis: str) -> str:
         unit = str(self.units.get(axis, ""))
@@ -388,7 +403,7 @@ class Plotter(QtCore.QObject):
 
     def getCurrentXaxis(self) -> str:
         if hasattr(self, "combobox_xaxis"):
-            return self.combobox_xaxis.currentText()
+            return get_combobox_channel_key(self.combobox_xaxis)
         return "Time"
 
     def sync_aux_axes_visibility(self) -> None:
@@ -407,8 +422,9 @@ class Plotter(QtCore.QObject):
             ax.setVisible(has_vis)
             vb.setVisible(has_vis)
             if vis_curves:
+                disp = display_channel_name(ch_name)
                 u_s = self.get_units(ch_name)
-                lbl = f"{ch_name}, {u_s}" if u_s else ch_name
+                lbl = f"{disp}, {u_s}" if u_s else disp
                 ax.setLabel(lbl, color=vis_curves[0].get_color())  # noqa: MI001
 
     def _reattach_segment_curves(self, seg: SegmentDTA) -> None:
@@ -427,9 +443,11 @@ class Plotter(QtCore.QObject):
         xaxis = self.getCurrentXaxis()
         yaxis = self.current_yaxis
         self.set_xlabel(xaxis)
+        y_disp = display_channel_name(yaxis)
+        y_unit = self.get_units(yaxis) if yaxis in self.units else ""
         self.main_plot.setLabel(
             "left",
-            f"{yaxis}, {self.get_units(yaxis) if yaxis in self.units else ''}",
+            f"{y_disp}, {y_unit}" if y_unit else y_disp,
             color="#0284C7",
         )
         for segment in self.segments_dta:
@@ -544,8 +562,12 @@ class Plotter(QtCore.QObject):
             self._reattach_segment_curves(segment)
 
         self.set_xlabel(xaxis)
+        y_disp = display_channel_name(yaxis)
+        y_unit = self.get_units(yaxis)
         self.main_plot.setLabel(
-            "left", f"{yaxis}, {self.get_units(yaxis)}", color="#0284C7"
+            "left",
+            f"{y_disp}, {y_unit}" if y_unit else y_disp,
+            color="#0284C7",
         )
         if self.config is not None:
             self.apply_antialias(self.config.antialias)

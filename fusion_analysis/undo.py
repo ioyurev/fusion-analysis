@@ -4,7 +4,15 @@ import copy
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from fusion_analysis.measurement_data import classify_segment_thermal_type, raw_key_for
+from fusion_analysis.measurement_data import (
+    classify_segment_thermal_type,
+    display_channel_name,
+    raw_key_for,
+)
+from fusion_analysis.plot_canvas import (
+    get_combobox_channel_key,
+    set_combobox_channel_key,
+)
 
 if TYPE_CHECKING:
     from fusion_analysis.main_window import MainWindow
@@ -109,7 +117,7 @@ def apply_snapshot(win: MainWindow, snapshot: AnalysisSnapshot) -> None:
             if win_val > 1:
                 m_data.apply_channel_smoothing(d_col, win_val)
 
-    current_x = win.combobox_xaxis.currentText() or "Time"
+    current_x = get_combobox_channel_key(win.combobox_xaxis) or "Time"
     target_x = (
         current_x
         if (current_x == "Time" or current_x in m_data.available_channels)
@@ -121,8 +129,8 @@ def apply_snapshot(win: MainWindow, snapshot: AnalysisSnapshot) -> None:
     for ch_name in ("Time", *m_data.available_channels):
         if ch_name not in seen:
             seen.add(ch_name)
-            win.combobox_xaxis.addItem(ch_name)
-    win.combobox_xaxis.setCurrentText(target_x)
+            win.combobox_xaxis.addItem(display_channel_name(ch_name), ch_name)
+    set_combobox_channel_key(win.combobox_xaxis, target_x)
     win.combobox_xaxis.blockSignals(False)
     win.update_selector_labels(target_x)
 

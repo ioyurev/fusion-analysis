@@ -26,7 +26,11 @@ from fusion_analysis.importers import (
     pick_save_fusa_path,
     save_measurement_analysis,
 )
-from fusion_analysis.measurement_data import classify_segment_thermal_type
+from fusion_analysis.measurement_data import (
+    classify_segment_thermal_type,
+    display_channel_name,
+)
+from fusion_analysis.plot_canvas import set_combobox_channel_key
 from fusion_analysis.version import VERSION
 
 if TYPE_CHECKING:
@@ -242,14 +246,14 @@ def init_measurement(win: MainWindow) -> None:
     for header in xaxes:
         if header not in seen_x:
             seen_x.add(header)
-            win.combobox_xaxis.addItem(header)
+            win.combobox_xaxis.addItem(display_channel_name(header), header)
 
     primary_y = (
         "DTA"
         if "DTA" in win.measurement_data.available_channels
         else win.measurement_data.available_channels[0]  # noqa: MI001
     )
-    win.combobox_xaxis.setCurrentText("Time")
+    set_combobox_channel_key(win.combobox_xaxis, "Time")
     win.combobox_derivative_order.setEnabled(True)
     win.update_selector_labels("Time")
     info = win.measurement_data.info
@@ -320,7 +324,7 @@ def init_measurement(win: MainWindow) -> None:
     win.checkbox_exo_up.setChecked(win.measurement_data.exo == 1)
     win.checkbox_exo_up.blockSignals(False)
     win.plotter.plot(
-        win.combobox_xaxis.currentText(),
+        win.plotter.getCurrentXaxis(),
         primary_y,
         has_massdata=win.measurement_data.has_massdata,
         has_tempdata=win.measurement_data.has_tempdata,

@@ -19,6 +19,23 @@ if TYPE_CHECKING:
     from .plotter import Plotter
 
 
+def get_combobox_channel_key(combobox: QtWidgets.QComboBox) -> str:
+    """Читает внутренний ключ канала из userData комбобокса."""
+    data = combobox.currentData()
+    if isinstance(data, str) and data:
+        return data
+    return combobox.currentText()
+
+
+def set_combobox_channel_key(combobox: QtWidgets.QComboBox, key: str) -> None:
+    """Выбирает элемент комбобокса по внутреннему ключу канала в userData."""
+    idx = combobox.findData(key)
+    if idx >= 0:
+        combobox.setCurrentIndex(idx)
+    else:
+        combobox.setCurrentText(key)
+
+
 @dataclass(frozen=True)
 class PlotterControls:
     """Набор связанных с плоттером виджетов главного окна."""

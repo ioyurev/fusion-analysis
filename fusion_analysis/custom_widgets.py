@@ -9,6 +9,7 @@ from PySide6 import QtCore, QtGui, QtSvg, QtWidgets
 from fusion_analysis.measurement_data import (
     ThermalType,
     classify_segment_thermal_type,
+    display_channel_name,
 )
 from fusion_analysis.peak_items import OnsetLine, Peak
 from fusion_analysis.segment import (
@@ -222,7 +223,7 @@ class CurveItem(QtWidgets.QTreeWidgetItem):
         super().__init__(parent)
         self.artist = curve
         self.refresh_icon()
-        self.setText(0, curve.channel_name)
+        self.setText(0, display_channel_name(curve.channel_name))
         self.setCheckState(
             0,
             QtCore.Qt.CheckState.Checked

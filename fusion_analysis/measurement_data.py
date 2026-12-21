@@ -29,6 +29,25 @@ SegmentTable = dict[str, np.ndarray]
 RAW_PREFIX = "__raw__"
 
 
+CHANNEL_DISPLAY_NAMES: dict[str, str] = {
+    "Time": "Время",
+    "Temp.": "Температура",
+    "DTA": "ДТА",
+    "EMF": "ЭДС",
+    "Mass": "Масса",
+}
+
+
+def display_channel_name(channel: str) -> str:
+    """Возвращает русскую подпись канала с сохранением внутреннего ключа."""
+    if channel in CHANNEL_DISPLAY_NAMES:
+        return CHANNEL_DISPLAY_NAMES[channel]
+    label = channel
+    for key, ru_name in CHANNEL_DISPLAY_NAMES.items():
+        label = label.replace(f"({key})", f"({ru_name})")
+    return label
+
+
 def raw_key_for(channel: str) -> str:
     return f"{RAW_PREFIX}{channel}"
 
