@@ -31,14 +31,21 @@
 
 ## Документация и теоретические основы
 
-Подробное руководство пользователя и теоретическое описание методов доступно в каталоге [`fusion_analysis/docs/`](fusion_analysis/docs/01_overview_and_formats.md) и внутри самой программы по клавише `F1` (**Справка → Руководство пользователя (F1)**):
-- [1. Обзор анализатора и архитектура разделения .fus и .fusa](fusion_analysis/docs/01_overview_and_formats.md)
-- [2. Фильтрация сигналов и производные 1-го и 2-го порядка](fusion_analysis/docs/02_smoothing_and_derivatives.md)
-- [3. Конструирование базовых линий и интегрирование пиков](fusion_analysis/docs/03_baselines_and_peaks.md)
-- [4. Характеристические температуры фазовых переходов и фазовые диаграммы](fusion_analysis/docs/04_characteristic_temperatures.md)
-- [5. Стеклование, степень превращения α(T, t) и профиль Фрейзера--Сузуки](fusion_analysis/docs/05_glass_transition_and_kinetics.md)
-- [6. Синхронный термический анализ (ТГА-ДТА/ДСК)](fusion_analysis/docs/06_sta_and_tga.md)
-- [7. Термомикроскопия ВТА и синхронизация видео](fusion_analysis/docs/07_video_overlay_vta.md)
+Подробное руководство пользователя доступно в каталоге [`fusion_analysis/docs/`](fusion_analysis/docs/01_getting_started.md) и внутри самой программы по клавише `F1` (**Справка → Руководство пользователя (F1)**).
+
+**Задачные инструкции:**
+
+- [1. Начало работы с Fusion Analysis](fusion_analysis/docs/01_getting_started.md)
+- [2. Как сгладить кривую и построить производную](fusion_analysis/docs/02_smoothing_and_derivatives.md)
+- [3. Как выделить пик и выбрать базовую линию](fusion_analysis/docs/03_peaks_and_baselines.md)
+- [4. Как определить начало и конец пика и собрать сводную таблицу](fusion_analysis/docs/04_onset_and_summary.md)
+- [5. Как проанализировать стеклование, степень превращения и данные ТГА](fusion_analysis/docs/05_glass_transition_and_tga.md)
+- [6. Как синхронизировать видео ВТА с термограммой и экспортировать MP4](fusion_analysis/docs/06_video_overlay.md)
+
+**Решение проблем и теория:**
+
+- [7. Решение частых проблем](fusion_analysis/docs/07_troubleshooting.md)
+- [8. Справочник методик, формул и номенклатуры](fusion_analysis/docs/08_theory_reference.md)
 
 ## Цитирование
 
