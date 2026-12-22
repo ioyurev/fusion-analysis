@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 import pyqtgraph as pg
+from fusion_common import resolve_ui_icon
 from loguru import logger as log
 from PySide6 import QtCore, QtGui, QtWidgets
 
@@ -15,7 +16,8 @@ from .helpers import (
 )
 from .measurement_data import display_channel_name
 from .onset_math import OnsetMethod, compute_robust_onset
-from .peak_items import MyAnn, OnsetLine, Peak
+from .peak_items import OnsetLine, Peak
+from .plot_items import MyAnn
 from .segment import CurveSegment
 
 if TYPE_CHECKING:
@@ -529,3 +531,119 @@ def render_onset_preview(
         else ""
     )
     return f"Превью ({kind}): {res.x_onset:.2f}{unc_s} {unit}".strip()
+
+
+def build_plotter_toolbar(plotter: Plotter) -> QtWidgets.QWidget:
+    bar = QtWidgets.QWidget()
+    row = QtWidgets.QHBoxLayout(bar)
+    row.setContentsMargins(0, 2, 0, 2)
+    st = QtWidgets.QStyle.StandardPixmap
+    ti = QtGui.QIcon.ThemeIcon
+    btn_home = QtWidgets.QPushButton(
+        resolve_ui_icon(ti.ZoomFitBest, st.SP_DialogResetButton),
+        "Автомасштаб",
+    )
+    btn_save = QtWidgets.QPushButton(
+        resolve_ui_icon(ti.DocumentSaveAs, st.SP_DialogSaveButton),
+        "Сохранить PNG",
+    )
+    btn_home.clicked.connect(lambda: plotter.autoscale())
+    btn_save.clicked.connect(plotter._export_png_dialog)  # noqa: SLF001
+    row.addWidget(btn_home)
+    row.addWidget(btn_save)
+    row.addStretch()
+    plotter.lbl_coords = QtWidgets.QLabel("Курсор: —")
+    plotter.lbl_coords.setStyleSheet("font-family: Consolas, monospace;")
+    row.addWidget(plotter.lbl_coords)
+    return bar
+
+
+def handle_mouse_moved(plotter: Plotter, scene_pos: QtCore.QPointF) -> None:
+    if not plotter.main_vb.sceneBoundingRect().contains(scene_pos):
+        return
+    xaxis = (
+        plotter.getCurrentXaxis() if hasattr(plotter, "combobox_xaxis") else "Time"
+    ) or "Time"
+    x_u = plotter.get_units(xaxis)
+    p_main = plotter.main_vb.mapSceneToView(scene_pos)
+    parts = [f"{display_channel_name(xaxis)}={p_main.x():.2f} {x_u}".strip()]
+    if plotter.segments_dta:
+        y_u = plotter.get_units(plotter.current_yaxis)
+        y_lbl = display_channel_name(plotter.current_yaxis)
+        parts.append(f"{y_lbl}={p_main.y():.3f} {y_u}".strip())
+        for ch_name, (ax, vb) in plotter.extra_axes.items():
+            if ax.isVisible():
+                pt = vb.mapSceneToView(scene_pos)
+                u_s = plotter.get_units(ch_name)
+                parts.append(
+                    f"{display_channel_name(ch_name)}={pt.y():.3f} {u_s}".strip()
+                )
+    plotter.lbl_coords.setText(" | ".join(parts))
+
+
+def ensure_channel_axis(
+    plotter: Plotter, channel_name: str, color_hex: str = "#64748B"
+) -> tuple[pg.AxisItem, pg.ViewBox]:
+    disp_name = display_channel_name(channel_name)
+    u_s = plotter.get_units(channel_name)
+    lbl = f"{disp_name}, {u_s}" if u_s else disp_name
+    if channel_name in plotter.extra_axes:
+        ax, vb = plotter.extra_axes[channel_name]  # noqa: PU001
+        ax.setLabel(lbl, color=color_hex)
+        return ax, vb
+
+    ax = pg.AxisItem("right")
+    vb = pg.ViewBox()
+    plotter.main_plot.layout.addItem(ax, 2, plotter.next_axis_col)
+    plotter.next_axis_col += 1
+    plotter.main_plot.scene().addItem(vb)
+    ax.linkToView(vb)
+    vb.setXLink(plotter.main_vb)
+    is_dark = (
+        QtGui.QGuiApplication.styleHints().colorScheme() == QtCore.Qt.ColorScheme.Dark
+    )
+    fg_hex = "#CBD5E1" if is_dark else "#1E293B"
+    ax.setPen(fg_hex)
+    ax.setTextPen(fg_hex)
+    ax.setLabel(lbl, color=color_hex)
+    vb.setGeometry(plotter.main_vb.sceneBoundingRect())
+    plotter.extra_axes[channel_name] = (ax, vb)
+    return ax, vb
+
+
+def apply_plotter_color_scheme(plotter: Plotter, scheme: QtCore.Qt.ColorScheme) -> None:
+    is_dark = scheme == QtCore.Qt.ColorScheme.Dark
+    bg_hex = "#0F172A" if is_dark else "#FFFFFF"
+    fg_hex = "#CBD5E1" if is_dark else "#1E293B"
+    plotter.canvas.setBackground(bg_hex)
+    for ax_name in ("bottom", "left"):
+        ax = plotter.main_plot.getAxis(ax_name)
+        ax.setPen(fg_hex)
+        ax.setTextPen(fg_hex)
+    for extra_ax, _ in plotter.extra_axes.values():
+        extra_ax.setPen(fg_hex)
+        extra_ax.setTextPen(fg_hex)
+    plotter.exo_text.setColor(fg_hex)
+
+
+def sync_aux_axes_visibility(plotter: Plotter) -> None:
+    xaxis = plotter.getCurrentXaxis()
+    for ch_name, (ax, vb) in list(plotter.extra_axes.items()):
+        if ch_name in (plotter.current_yaxis, xaxis):
+            ax.setVisible(False)
+            vb.setVisible(False)
+            continue
+        vis_curves = [
+            seg.curves[ch_name]
+            for seg in plotter.segments_dta
+            if ch_name in seg.curves and seg.curves[ch_name].get_visible()
+        ]
+        has_vis = len(vis_curves) > 0
+        ax.setVisible(has_vis)
+        vb.setVisible(has_vis)
+        if vis_curves:
+            disp = display_channel_name(ch_name)
+            u_s = plotter.get_units(ch_name)
+            lbl = f"{disp}, {u_s}" if u_s else disp
+            ax.setLabel(lbl, color=vis_curves[0].get_color())  # noqa: MI001
+    sync_plot_legend(plotter)

@@ -21,7 +21,7 @@ from fusion_analysis.onset_math import (
     OnsetMethod,
     compute_robust_onset,
 )
-from fusion_analysis.plot_items import _BaseCurveItem, to_qcolor
+from fusion_analysis.plot_items import MyAnn, _BaseCurveItem, to_qcolor
 
 if TYPE_CHECKING:
     from fusion_analysis.measurement_data import SegmentTable
@@ -216,9 +216,13 @@ class Peak:
             text=self.format_label_text(),
             xy=(x_ann, y_ann),
             xytext=(x_ann, y_ann),
+            color=self.segment.get_color(),
         )
         self.set_data(xaxis)
         self.shifty(self.segment.dy)
+
+    def anchor_x(self, xaxis: str) -> float:
+        return float(self.df_baseline[xaxis][self.anni])
 
     def _make_brush(self) -> QtGui.QBrush:
         alpha = 95 if self._picked else 45
@@ -480,8 +484,12 @@ class OnsetLine(_BaseCurveItem):
             text=self.format_label_text(xaxis),
             xy=xy,
             xytext=xy,
+            color=self.peak.segment.get_color(),
         )
         self.shifty(self.peak.segment.dy)
+
+    def anchor_x(self, _xaxis: str) -> float:
+        return self.xb
 
     def format_label_text(self, xaxis: str | None = None) -> str:
         ax = xaxis if xaxis is not None else self.peak.segment.xaxis
@@ -593,97 +601,3 @@ class OnsetLine(_BaseCurveItem):
             self.base_fit_curve.setPen(
                 pg.mkPen(self._color, width=1.4, style=QtCore.Qt.PenStyle.DashLine)
             )
-
-
-class MyAnn:
-    """Перетаскиваемая подпись пика или онсета с соединительной линией на PyQtGraph."""
-
-    def __init__(
-        self,
-        parent: Peak | OnsetLine,
-        text: str,
-        xy: tuple[float, float],
-        xytext: tuple[float, float],
-    ) -> None:
-        self.parent = parent
-        color = (
-            parent.segment.get_color()
-            if isinstance(parent, Peak)
-            else parent.peak.segment.get_color()
-        )
-        self._color = to_qcolor(color)
-        self._text = text
-        self.xy = (float(xy[0]), float(xy[1]))  # noqa: MI001
-        self._pos = (float(xytext[0]), float(xytext[1]))  # noqa: MI001
-        self._visible = True
-        self.text_item = pg.TextItem(
-            text=self._text, color=self._color, anchor=(0.5, 1.0)
-        )
-        self.text_item.setPos(*self._pos)
-        self.leader_line = pg.PlotCurveItem(
-            [self.xy[0], self._pos[0]],  # noqa: MI001
-            [self.xy[1], self._pos[1]],  # noqa: MI001
-            pen=pg.mkPen(self._color, width=0.9),
-        )
-        self.vb: pg.ViewBox | None = None
-
-    def attach_to(self, vb: pg.ViewBox) -> None:
-        self.vb = vb
-        vb.addItem(self.leader_line)
-        vb.addItem(self.text_item)
-
-    def detach(self) -> None:
-        if self.vb is not None:
-            self.vb.removeItem(self.leader_line)
-            self.vb.removeItem(self.text_item)
-            self.vb = None
-
-    def _sync_leader(self) -> None:
-        self.text_item.setPos(*self._pos)
-        self.leader_line.setData(
-            np.array([self.xy[0], self._pos[0]], dtype=float),  # noqa: MI001
-            np.array([self.xy[1], self._pos[1]], dtype=float),  # noqa: MI001
-            skipFiniteCheck=True,
-        )
-
-    def set_position(self, pos: tuple[float, float]) -> None:
-        self._pos = (float(pos[0]), float(pos[1]))  # noqa: MI001
-        self._sync_leader()
-
-    def set_text(self, text: str) -> None:
-        self._text = str(text)
-        self.text_item.setText(self._text, color=self._color)
-
-    def shifty(self, dy: float) -> None:
-        self.xy = (self.xy[0], self.xy[1] - dy)  # noqa: MI001
-        self._pos = (self._pos[0], self._pos[1] - dy)  # noqa: MI001
-        self._sync_leader()
-
-    def updateXdata(self, xaxis: str | None = None) -> None:
-        if isinstance(self.parent, OnsetLine):
-            xb = self.parent.xb
-        else:
-            axis_key = xaxis if xaxis is not None else self.parent.segment.xaxis
-            xb = float(self.parent.df_baseline[axis_key][self.parent.anni])
-        self.xy = (xb, self.xy[1])  # noqa: MI001
-        self._pos = (xb, self._pos[1])  # noqa: MI001
-        self._sync_leader()
-
-    def set_visible(self, b: bool) -> None:
-        self._visible = bool(b)
-        self.text_item.setVisible(self._visible)
-        self.leader_line.setVisible(self._visible)
-
-    def setPickEffect(self, _active: bool) -> None:
-        pass
-
-    def set_color(self, color: Any) -> None:
-        self._color = to_qcolor(color)
-        self.text_item.setColor(self._color)
-        self.leader_line.setPen(pg.mkPen(self._color, width=0.9))
-
-    def hit_test(self, scene_pos: QtCore.QPointF) -> bool:
-        if not self._visible or not self._text:
-            return False
-        local_pt = self.text_item.mapFromScene(scene_pos)
-        return bool(self.text_item.boundingRect().contains(local_pt))

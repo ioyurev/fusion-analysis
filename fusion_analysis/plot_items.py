@@ -1,12 +1,16 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Protocol
 
 import numpy as np
 import pyqtgraph as pg
 from PySide6 import QtCore, QtGui
 
 LW = 1.6
+
+
+class _AnnotationTarget(Protocol):
+    def anchor_x(self, xaxis: str) -> float: ...
 
 
 def to_qcolor(color: Any) -> QtGui.QColor:
@@ -117,3 +121,90 @@ class _BaseCurveItem:
             (self._ydata - pt.y()) / dy_tol
         ) ** 2
         return bool(np.min(norm_d2) <= 1.0)
+
+
+class MyAnn:
+    """Перетаскиваемая подпись пика или онсета с соединительной линией на PyQtGraph."""
+
+    def __init__(
+        self,
+        parent: Any,
+        text: str,
+        xy: tuple[float, float],
+        xytext: tuple[float, float],
+        color: Any = "#0284C7",
+    ) -> None:
+        self.parent = parent
+        self._color = to_qcolor(color)
+        self._text = text
+        self.xy = (float(xy[0]), float(xy[1]))  # noqa: MI001
+        self._pos = (float(xytext[0]), float(xytext[1]))  # noqa: MI001
+        self._visible = True
+        self.text_item = pg.TextItem(
+            text=self._text, color=self._color, anchor=(0.5, 1.0)
+        )
+        self.text_item.setPos(*self._pos)
+        self.leader_line = pg.PlotCurveItem(
+            [self.xy[0], self._pos[0]],  # noqa: MI001
+            [self.xy[1], self._pos[1]],  # noqa: MI001
+            pen=pg.mkPen(self._color, width=0.9),
+        )
+        self.vb: pg.ViewBox | None = None
+
+    def attach_to(self, vb: pg.ViewBox) -> None:
+        self.vb = vb
+        vb.addItem(self.leader_line)
+        vb.addItem(self.text_item)
+
+    def detach(self) -> None:
+        if self.vb is not None:
+            self.vb.removeItem(self.leader_line)
+            self.vb.removeItem(self.text_item)
+            self.vb = None
+
+    def _sync_leader(self) -> None:
+        self.text_item.setPos(*self._pos)
+        self.leader_line.setData(
+            np.array([self.xy[0], self._pos[0]], dtype=float),  # noqa: MI001
+            np.array([self.xy[1], self._pos[1]], dtype=float),  # noqa: MI001
+            skipFiniteCheck=True,
+        )
+
+    def set_position(self, pos: tuple[float, float]) -> None:
+        self._pos = (float(pos[0]), float(pos[1]))  # noqa: MI001
+        self._sync_leader()
+
+    def set_text(self, text: str) -> None:
+        self._text = str(text)
+        self.text_item.setText(self._text, color=self._color)
+
+    def shifty(self, dy: float) -> None:
+        self.xy = (self.xy[0], self.xy[1] - dy)  # noqa: MI001
+        self._pos = (self._pos[0], self._pos[1] - dy)  # noqa: MI001
+        self._sync_leader()
+
+    def updateXdata(self, xaxis: str | None = None) -> None:
+        target: _AnnotationTarget = self.parent
+        xb = target.anchor_x(xaxis or "Time")
+        self.xy = (xb, self.xy[1])  # noqa: MI001
+        self._pos = (xb, self._pos[1])  # noqa: MI001
+        self._sync_leader()
+
+    def set_visible(self, b: bool) -> None:
+        self._visible = bool(b)
+        self.text_item.setVisible(self._visible)
+        self.leader_line.setVisible(self._visible)
+
+    def setPickEffect(self, _active: bool) -> None:
+        pass
+
+    def set_color(self, color: Any) -> None:
+        self._color = to_qcolor(color)
+        self.text_item.setColor(self._color)
+        self.leader_line.setPen(pg.mkPen(self._color, width=0.9))
+
+    def hit_test(self, scene_pos: QtCore.QPointF) -> bool:
+        if not self._visible or not self._text:
+            return False
+        local_pt = self.text_item.mapFromScene(scene_pos)
+        return bool(self.text_item.boundingRect().contains(local_pt))
