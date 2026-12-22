@@ -68,7 +68,7 @@ class MySpinBox(QtWidgets.QDoubleSpinBox):
         self.valueChanged.connect(self.handle_value_changed)
 
     def handle_value_changed(self, x: float) -> None:
-        if self.isVisible() and self.selector is not None:
+        if self.selector is not None:
             self.selector.set_x(x=x, update_spinbox_value=False)
 
     def setValue(self, val: float, block_signal: bool = False) -> None:  # type: ignore[override]
@@ -101,6 +101,26 @@ class RemoveAction(QtGui.QAction):
             self.signal_about_to_remove.emit()
             self.obj.remove(redraw=True)
             self.signal_removed.emit()
+
+
+class EditAction(QtGui.QAction):
+    obj: CurveSegment | Peak | OnsetLine | None = None
+    signal_edit_requested = QtCore.Signal(object)
+
+    def __init__(self, parent: QtWidgets.QWidget) -> None:
+        super().__init__(
+            resolve_ui_icon(
+                QtGui.QIcon.ThemeIcon.DocumentProperties,
+                QtWidgets.QStyle.StandardPixmap.SP_FileDialogContentsView,
+            ),
+            "Редактировать...",
+            parent,
+        )
+        self.triggered.connect(self._on_triggered)
+
+    def _on_triggered(self) -> None:
+        if self.obj is not None:
+            self.signal_edit_requested.emit(self.obj)
 
 
 class PropertiesAction(QtGui.QAction):

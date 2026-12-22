@@ -202,6 +202,8 @@ def test_live_preview_for_peak_and_onset_and_method_controls(
         win.spinbox_T2.setValue(8.0)
         win.on_click_peaktool_done(apply=True)
         pk, *_ = first_seg.peaks
+        assert pk.t1_time == pytest.approx(2.5, abs=0.1)
+        assert pk.t2_time == pytest.approx(8.0, abs=0.1)
         win.plotter.select_peak_directly(pk)
         win.sync_toolbar_enabled()
 
@@ -226,6 +228,49 @@ def test_live_preview_for_peak_and_onset_and_method_controls(
         assert len(pk.onset_lines) == 1
         created_ol, *_ = pk.onset_lines
         assert created_ol.method is OnsetMethod.SEGMENTED
+
+        # Редактирование существующего OnsetLine и отмена возвращают исходный объект
+        win._on_edit_requested(created_ol)
+        assert win.editing_onset is created_ol
+        assert not created_ol.get_visible()
+        win.on_click_onsettool_done(apply=False)
+        assert created_ol.get_visible()
+        assert len(pk.onset_lines) == 1
+
+        # Применение редактирования OnsetLine меняет метод и обратимо через Undo
+        win._on_edit_requested(created_ol)
+        idx_lin2 = win.combobox_onset_method.findData(OnsetMethod.LINEAR_FRONT.value)
+        win.combobox_onset_method.setCurrentIndex(idx_lin2)
+        win.on_click_onsettool_done(apply=True)
+        assert len(pk.onset_lines) == 1
+        edited_ol, *_ = pk.onset_lines
+        assert edited_ol.method is OnsetMethod.LINEAR_FRONT
+        win.on_click_undo()
+        seg_after_undo, *_ = win.plotter.segments_dta
+        pk_undone, *_ = seg_after_undo.peaks
+        assert pk_undone.onset_lines[0].method is OnsetMethod.SEGMENTED  # noqa: MI001
+
+        # Редактирование существующего Peak: один онсет пересчитывается, второй вне границ отсеивается
+        win.plotter.select_peak_directly(pk_undone)
+        win.sync_toolbar_enabled()
+        win.on_click_onsettool_start(is_onset=False)
+        win.spinbox_onsettool_T1.setValue(6.5)
+        win.spinbox_onsettool_T2.setValue(7.8)
+        win.on_click_onsettool_done(apply=True)
+        assert len(pk_undone.onset_lines) == 2
+
+        win._on_edit_requested(pk_undone)
+        win.spinbox_T1.setValue(2.0)
+        win.spinbox_T2.setValue(6.2)
+        win.on_click_peaktool_done(apply=True)
+        first_seg_cur, *_ = win.plotter.segments_dta
+        new_pk, *_ = first_seg_cur.peaks
+        assert new_pk.t2_time == pytest.approx(6.2, abs=0.1)
+        assert len(new_pk.onset_lines) == 1
+        assert new_pk.onset_lines[0].is_onset is True  # noqa: MI001
+        win.on_click_undo()
+        restored_seg, *_ = win.plotter.segments_dta
+        assert len(restored_seg.peaks[0].onset_lines) == 2  # noqa: MI001
     finally:
         win.set_dirty(False)
         win.close()

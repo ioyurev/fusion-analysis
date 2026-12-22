@@ -130,6 +130,8 @@ def close_measurement_internal(win: MainWindow) -> None:
     )
     win.comboboxes_is_set = False
     win.split_prev_xaxis = None
+    win.editing_peak = None
+    win.editing_onset = None
     win.tab_widget.setVisible(False)
     win.action_open.setEnabled(True)
     win.action_save.setEnabled(False)

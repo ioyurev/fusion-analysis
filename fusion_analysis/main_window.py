@@ -24,6 +24,7 @@ from fusion_analysis.config import (
 )
 from fusion_analysis.custom_widgets import (
     CurveItem,
+    EditAction,
     OnsetItem,
     PeakItem,
     PropertiesAction,
@@ -157,6 +158,9 @@ class MainWindow(MainWindowUi):
         self.cm_name = QtGui.QAction()
         self.cm_name.setEnabled(False)
         self.cm.addAction(self.cm_name)
+        self.cm_edit = EditAction(self)
+        self.cm_edit.signal_edit_requested.connect(self._on_edit_requested)
+        self.cm.addAction(self.cm_edit)
         self.cm_remove = RemoveAction(self)
         self.cm_remove.signal_about_to_remove.connect(self.push_undo_snapshot)
         self.cm_remove.signal_removed.connect(self.on_object_removed)
@@ -210,6 +214,8 @@ class MainWindow(MainWindowUi):
 
         self.active_shift_curve: CurveSegment | None = None
         self.shift_backup_offset: float = 0.0
+        self.editing_peak: Peak | None = None
+        self.editing_onset: OnsetLine | None = None
         self.btn_shiftsegment.clicked.connect(self.on_click_shifttool_start)
         self.spinbox_shift_dy.valueChanged.connect(
             lambda val: tools.on_shift_dy_changed(self, val)
@@ -344,6 +350,14 @@ class MainWindow(MainWindowUi):
         set_last_dir(self.config, "export_png", Path(path_str))
         write_config(self.config)
         self.plotter.last_png_dir = get_last_dir(self.config, "export_png")
+
+    def _on_edit_requested(self, obj: object) -> None:
+        if not self.measurement_is_opened or not self.tab_widget.isHidden():
+            return
+        if isinstance(obj, Peak):
+            tools.start_edit_peak_tool(self, obj)
+        elif isinstance(obj, OnsetLine):
+            tools.start_edit_onset_tool(self, obj)
 
     def on_object_removed(self) -> None:
         if self.peak_inspector is not None:
@@ -518,9 +532,11 @@ class MainWindow(MainWindowUi):
             case CurveSegment():
                 ch_disp = display_channel_name(obj.channel_name)
                 name = f"Кривая {ch_disp} (Сегмент {obj.parent_segment.index})"
+                self.cm_edit.setVisible(False)
                 self.cm_remove.setVisible(bool(obj.is_derivative))
             case Peak():
                 name = f"Пик {obj.area}"
+                self.cm_edit.setVisible(True)
                 self.cm_remove.setVisible(True)
             case OnsetLine():
                 t_val = obj.info.get(obj.temp_axis)
@@ -530,10 +546,12 @@ class MainWindow(MainWindowUi):
                     if t_val is not None
                     else obj.t
                 )
+                self.cm_edit.setVisible(True)
                 self.cm_remove.setVisible(True)
             case _:
                 return
         self.cm_name.setText(name)
+        self.cm_edit.obj = obj
         self.cm_remove.obj = obj
         self.cm_prop.obj = obj
         self.cm.popup(pos)
