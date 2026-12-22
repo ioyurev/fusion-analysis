@@ -7,6 +7,7 @@ import pyqtgraph as pg
 from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtMultimediaWidgets import QGraphicsVideoItem
 
+from fusion_analysis.calibration_info import format_tract_compact_rows
 from fusion_analysis.video_overlay.models import (
     AlignedInfo,
     MeasurementSummaryInfo,
@@ -222,6 +223,8 @@ class InfoPanel(QtWidgets.QGroupBox):
 class SessionInfoWidget(QtWidgets.QWidget):
     """Трёхпанельная сводка состояния сессии видео-оверлея."""
 
+    tract_details_requested = QtCore.Signal()
+
     def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
         layout = QtWidgets.QHBoxLayout(self)
@@ -229,6 +232,12 @@ class SessionInfoWidget(QtWidgets.QWidget):
         layout.setSpacing(8)
 
         self.panel_measurement = InfoPanel("Данные измерения")
+        self.btn_tract_details = QtWidgets.QPushButton("Термопара и калибровка")
+        self.btn_tract_details.setEnabled(False)
+        self.btn_tract_details.clicked.connect(self.tract_details_requested.emit)
+        meas_layout = self.panel_measurement.layout()
+        if meas_layout is not None:
+            meas_layout.addWidget(self.btn_tract_details)
         self.panel_video = InfoPanel("Видеопоток")
         self.panel_aligned = InfoPanel("Синхронизация VFR")
 
@@ -240,34 +249,41 @@ class SessionInfoWidget(QtWidgets.QWidget):
         if info is None:
             self.panel_measurement.set_rows([("Статус", "Данные не загружены")])
             self.panel_measurement.set_warning(None)
+            self.btn_tract_details.setEnabled(False)
             return
-        self.panel_measurement.set_warning(None)
-        self.panel_measurement.set_rows(
-            [
-                ("Формат", f"{info.source_format} (v{info.version})"),
-                ("Файл", str(info.path.name)),
-                ("Образец", info.sample or "—"),
-                ("Оператор", info.operator or "—"),
-                ("Точек", str(info.points)),
-                (
-                    "Диапазон t (мин)",
-                    f"{info.t_min_sec / 60.0:.2f} — {info.t_max_sec / 60.0:.2f}",
-                ),
-                ("Длительность (мин)", f"{info.duration_sec / 60.0:.2f}"),
-                (
-                    "Диапазон ЭДС (мВ)",
-                    "—"
-                    if info.emf_min is None
-                    else f"{info.emf_min:.3f} — {info.emf_max:.3f}",
-                ),
-                (
-                    "Диапазон T (°C)",
-                    "—"
-                    if info.temp_min is None
-                    else f"{info.temp_min:.1f} — {info.temp_max:.1f}",
-                ),
-            ]
-        )
+        rows = [
+            ("Формат", f"{info.source_format} (v{info.version})"),
+            ("Файл", str(info.path.name)),
+            ("Образец", info.sample or "—"),
+            ("Оператор", info.operator or "—"),
+            ("Точек", str(info.points)),
+            (
+                "Диапазон t (мин)",
+                f"{info.t_min_sec / 60.0:.2f} — {info.t_max_sec / 60.0:.2f}",
+            ),
+            ("Длительность (мин)", f"{info.duration_sec / 60.0:.2f}"),
+            (
+                "Диапазон ЭДС (мВ)",
+                "—"
+                if info.emf_min is None
+                else f"{info.emf_min:.3f} — {info.emf_max:.3f}",
+            ),
+            (
+                "Диапазон T (°C)",
+                "—"
+                if info.temp_min is None
+                else f"{info.temp_min:.1f} — {info.temp_max:.1f}",
+            ),
+        ]
+        warn_text: str | None = None
+        if info.tract_summary is not None:
+            rows.extend(format_tract_compact_rows(info.tract_summary))
+            warn_text = info.tract_summary.extrapolation_warning or None
+            self.btn_tract_details.setEnabled(True)
+        else:
+            self.btn_tract_details.setEnabled(False)
+        self.panel_measurement.set_warning(warn_text)
+        self.panel_measurement.set_rows(rows)
 
     def set_video_info(self, info: VideoInfo | None) -> None:
         if info is None:

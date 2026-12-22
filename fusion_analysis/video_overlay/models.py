@@ -15,6 +15,10 @@ from fusion_common import (
 from loguru import logger as log
 from pydantic import BaseModel, Field
 
+from fusion_analysis.calibration_info import (
+    TemperatureTractSummary,
+    extract_temperature_tract_summary,
+)
 from fusion_analysis.helpers import calculate_speed
 from fusion_analysis.importers import load_measurement
 
@@ -213,6 +217,7 @@ class MeasurementSummaryInfo:
     temp_available: bool
     temp_min: float | None
     temp_max: float | None
+    tract_summary: TemperatureTractSummary | None = None
 
 
 @dataclass(slots=True)
@@ -393,6 +398,7 @@ def record_to_video_measurement(
         temp_max=float(temp_arr.max())
         if (temp_arr is not None and len(temp_arr))
         else None,
+        tract_summary=extract_temperature_tract_summary(record, temp_values=temp_arr),
     )
     return LoadedVideoMeasurement(data=v_data, info=v_info)
 

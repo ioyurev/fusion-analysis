@@ -7,6 +7,11 @@ from fusion_common import is_newer_version
 from loguru import logger as log
 from PySide6 import QtWidgets
 
+from fusion_analysis.calibration_info import (
+    TemperatureTractSummary,
+    extract_temperature_tract_summary,
+    format_tract_html_suffix,
+)
 from fusion_analysis.config import (
     DEFAULT_CONFIG_PATH,
     get_last_dir,
@@ -39,7 +44,10 @@ if TYPE_CHECKING:
     from fusion_analysis.main_window import MainWindow
 
 
-def format_passport_html(info: dict[str, Any]) -> str:
+def format_passport_html(
+    info: dict[str, Any],
+    tract: TemperatureTractSummary | None = None,
+) -> str:
     """Форматирует карточку паспорта, выводя только заполненные поля."""
     mass = info.get("sample_mass_mg")
     fields = [
@@ -55,6 +63,8 @@ def format_passport_html(info: dict[str, Any]) -> str:
         for label, val in fields
         if val
     ]
+    if tract is not None:
+        parts.append(format_tract_html_suffix(tract))
     return "<br>".join(parts) if parts else "Паспорт не заполнен"
 
 
@@ -153,6 +163,10 @@ def close_measurement_internal(win: MainWindow) -> None:
     win.combobox_xaxis.clear()
     if win.peak_inspector is not None:
         win.peak_inspector.close()
+    if win.tract_dialog is not None:
+        win.tract_dialog.close()
+    win.tract_summary = None
+    win.btn_tract_details.setEnabled(False)
     win.plotter.on_close()
     win.checkbox_exo_up.setVisible(False)
     win.lbl_passport.setText("Паспорт: файл не открыт")
@@ -267,7 +281,22 @@ def init_measurement(win: MainWindow) -> None:
     mass = info.get("sample_mass_mg")
     cruc = info.get("crucible") or "—"
     atm = info.get("atmosphere") or "—"
-    win.lbl_passport.setText(format_passport_html(info))
+    import numpy as np
+
+    temp_vals = (
+        np.concatenate(
+            [seg[string] for seg in win.measurement_data.segments if string in seg]
+        )
+        if any(string in seg for seg in win.measurement_data.segments)
+        else None
+    )
+    win.tract_summary = extract_temperature_tract_summary(
+        win.measurement_data.record, temp_values=temp_vals
+    )
+    win.lbl_passport.setText(format_passport_html(info, tract=win.tract_summary))
+    win.btn_tract_details.setEnabled(True)
+    if win.tract_dialog is not None and not win.tract_dialog.isHidden():
+        win.tract_dialog.set_summary(win.tract_summary)
     points_total = sum(
         len(seg.get("Time", [])) for seg in win.measurement_data.segments
     )

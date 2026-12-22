@@ -10,6 +10,10 @@ from loguru import logger as log
 from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtMultimedia import QMediaPlayer
 
+from fusion_analysis.calibration_info import (
+    TemperatureTractDialog,
+    is_temp_outside_calibration,
+)
 from fusion_analysis.importers import ALL_SUPPORTED_FILTER
 from fusion_analysis.video_overlay.dialogs import (
     CropSelectionDialog,
@@ -57,6 +61,7 @@ class VideoOverlayTab(VideoOverlayTabUi):
         self.render_start_time: float | None = None
         self.current_render_fps: float = 0.0
         self._seek_on_load_pending: bool = False
+        self.tract_dialog: TemperatureTractDialog | None = None
 
         self.media_player = QMediaPlayer(self)
         self.build_ui()
@@ -89,6 +94,7 @@ class VideoOverlayTab(VideoOverlayTabUi):
         self.pipeline.stage_finished.connect(self._on_stage_finished)
         self.pipeline.fps_updated.connect(self._on_fps_updated)
         self.pipeline.work_finished.connect(self._on_work_finished)
+        self.session_info.tract_details_requested.connect(self._open_tract_dialog)
 
     def _is_input_focused(self) -> bool:
         return isinstance(
@@ -373,7 +379,17 @@ class VideoOverlayTab(VideoOverlayTabUi):
             tel = self.aligned_data.at_index(idx)
             mins, secs = divmod(max(0.0, t_s), 60.0)  # noqa: PU001
             t_str = f"{mins:02.0f}:{secs:04.1f} ({t_s / 60.0:.2f} мин)"
-            temp_str = f"{tel.temp:.1f} °C" if tel.temp is not None else "— °C"
+            tract = (
+                self.session.measurement.info.tract_summary
+                if self.session.measurement is not None
+                else None
+            )
+            outside_tag = (
+                " (вне реп.)" if is_temp_outside_calibration(tract, tel.temp) else ""
+            )
+            temp_str = (
+                f"{tel.temp:.1f} °C{outside_tag}" if tel.temp is not None else "— °C"
+            )
             emf_str = f"{tel.emf:.3f} мВ"
             spd_str = f"{tel.speed:.2f} °C/с" if tel.speed is not None else "— °C/с"
             self.lbl_telemetry.setText(
@@ -620,7 +636,25 @@ class VideoOverlayTab(VideoOverlayTabUi):
                 box.setDetailedText(res.traceback_msg)
             box.exec()
 
+    def _open_tract_dialog(self) -> None:
+        tract = (
+            self.session.measurement.info.tract_summary
+            if self.session.measurement is not None
+            else None
+        )
+        if tract is None:
+            return
+        if self.tract_dialog is None:
+            self.tract_dialog = TemperatureTractDialog(tract, parent=self)
+        else:
+            self.tract_dialog.set_summary(tract)
+        self.tract_dialog.show()
+        self.tract_dialog.raise_()
+        self.tract_dialog.activateWindow()
+
     def shutdown(self) -> None:
+        if self.tract_dialog is not None:
+            self.tract_dialog.close()
         self._stop_playback()
         self.media_player.setSource(QtCore.QUrl())
         if self.pipeline.isRunning():

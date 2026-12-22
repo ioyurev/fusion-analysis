@@ -14,6 +14,10 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from fusion_analysis import main_window_tools as tools
 from fusion_analysis import session_controller as sessions
 from fusion_analysis import undo
+from fusion_analysis.calibration_info import (
+    TemperatureTractDialog,
+    TemperatureTractSummary,
+)
 from fusion_analysis.config import (
     DEFAULT_CONFIG_PATH,
     AnalysisConfig,
@@ -88,6 +92,8 @@ class MainWindow(MainWindowUi):
         self.plotter.signal_shift_changed.connect(self._on_plot_shift_changed)
         self.plotter.signal_png_exported.connect(self._on_png_exported)
         self.peak_inspector: PeakPropertiesWindow | None = None
+        self.tract_dialog: TemperatureTractDialog | None = None
+        self.tract_summary: TemperatureTractSummary | None = None
 
         self.plotLayout.addWidget(self.plotter.canvas)
         self.plotLayout.addWidget(self.plotter.toolbar)
@@ -255,6 +261,10 @@ class MainWindow(MainWindowUi):
         self.lbl_passport.setFrameShape(QtWidgets.QFrame.Shape.StyledPanel)
         self.lbl_passport.setContentsMargins(6, 4, 6, 4)
         self.leftpanel.addWidget(self.lbl_passport, 4, 0, 1, 2)
+        self.btn_tract_details = QtWidgets.QPushButton("Термопара и калибровка")
+        self.btn_tract_details.setEnabled(False)
+        self.btn_tract_details.clicked.connect(self.open_tract_dialog)
+        self.leftpanel.addWidget(self.btn_tract_details, 5, 0, 1, 2)
 
         self.checkbox_grid.stateChanged.connect(self.on_checkbox_grid_changed)
         self.combobox_xaxis.currentIndexChanged.connect(self.on_combobox_changed)
@@ -334,6 +344,17 @@ class MainWindow(MainWindowUi):
 
     def sync_toolbar_enabled(self) -> None:
         tools.sync_toolbar_enabled(self)
+
+    def open_tract_dialog(self) -> None:
+        if self.tract_summary is None:
+            return
+        if self.tract_dialog is None:
+            self.tract_dialog = TemperatureTractDialog(self.tract_summary, parent=self)
+        else:
+            self.tract_dialog.set_summary(self.tract_summary)
+        self.tract_dialog.show()
+        self.tract_dialog.raise_()
+        self.tract_dialog.activateWindow()
 
     def open_peak_inspector(self, peak: Peak) -> None:
         if self.peak_inspector is None:
