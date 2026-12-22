@@ -13,6 +13,7 @@ from fusion_analysis.config import APPDATA_PATH
 from fusion_analysis.custom_widgets import MySpinBox, load_asset_icon
 from fusion_analysis.empty_state import EmptyStateWidget
 from fusion_analysis.helpers import configure_dialog_buttons
+from fusion_analysis.onset_math import ONSET_METHOD_LABELS
 
 
 class MainWindowUi(QtWidgets.QMainWindow):
@@ -126,11 +127,13 @@ class MainWindowUi(QtWidgets.QMainWindow):
         g_peak.addWidget(self.label_T1, 0, 0)
         g_peak.addWidget(self.label_T2, 0, 1)
         g_peak.addWidget(QtWidgets.QLabel("Вид базовой линии"), 0, 2)
+        self.lbl_peak_preview = QtWidgets.QLabel("Превью: —")
         g_peak.addWidget(self.spinbox_T1, 1, 0)
         g_peak.addWidget(self.spinbox_T2, 1, 1)
         g_peak.addWidget(self.combobox_baselinetype, 1, 2)
+        g_peak.addWidget(self.lbl_peak_preview, 2, 0, 1, 4)
         g_peak.setColumnStretch(3, 1)
-        g_peak.addWidget(self.buttonbox_peak, 2, 0, 1, 4)
+        g_peak.addWidget(self.buttonbox_peak, 3, 0, 1, 4)
         self.tab_widget.addTab(tab_peak, "Peak")
 
         tab_onset = QtWidgets.QWidget()
@@ -143,6 +146,16 @@ class MainWindowUi(QtWidgets.QMainWindow):
             sb.setDecimals(5)
             sb.setMaximum(20000.0)
             sb.setSingleStep(0.1)
+        self.combobox_onset_method = QtWidgets.QComboBox()
+        for m_key, m_lbl in ONSET_METHOD_LABELS.items():
+            self.combobox_onset_method.addItem(m_lbl, m_key.value)
+        self.spinbox_onset_window = QtWidgets.QSpinBox()
+        self.spinbox_onset_window.setRange(0, 201)
+        self.spinbox_onset_window.setSpecialValueText("Авто")
+        self.spinbox_onset_window.setValue(0)
+        self.lbl_onset_hint = QtWidgets.QLabel("")
+        self.lbl_onset_hint.setWordWrap(True)
+        self.lbl_onset_preview = QtWidgets.QLabel("Превью: —")
         self.buttonbox_onset = QtWidgets.QDialogButtonBox(
             QtWidgets.QDialogButtonBox.StandardButton.Ok
             | QtWidgets.QDialogButtonBox.StandardButton.Cancel
@@ -150,10 +163,16 @@ class MainWindowUi(QtWidgets.QMainWindow):
         configure_dialog_buttons(self.buttonbox_onset, "Применить", "Отмена")
         g_onset.addWidget(self.lbl_onset_x1, 0, 0)
         g_onset.addWidget(self.lbl_onset_x2, 0, 1)
+        g_onset.addWidget(QtWidgets.QLabel("Метод расчёта:"), 0, 2)
+        g_onset.addWidget(QtWidgets.QLabel("Окно (точек):"), 0, 3)
         g_onset.addWidget(self.spinbox_onsettool_T1, 1, 0)
         g_onset.addWidget(self.spinbox_onsettool_T2, 1, 1)
-        g_onset.setColumnStretch(2, 1)
-        g_onset.addWidget(self.buttonbox_onset, 2, 0, 1, 3)
+        g_onset.addWidget(self.combobox_onset_method, 1, 2)
+        g_onset.addWidget(self.spinbox_onset_window, 1, 3)
+        g_onset.addWidget(self.lbl_onset_hint, 2, 0, 1, 5)
+        g_onset.addWidget(self.lbl_onset_preview, 3, 0, 1, 5)
+        g_onset.setColumnStretch(4, 1)
+        g_onset.addWidget(self.buttonbox_onset, 4, 0, 1, 5)
         self.tab_widget.addTab(tab_onset, "Onset")
 
         tab_split = QtWidgets.QWidget()

@@ -6,6 +6,8 @@ import numpy as np
 import pytest
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from PySide6.QtWidgets import QWidget
 
 from fusion_analysis.measurement_data import ThermalType
@@ -136,3 +138,95 @@ def test_onset_fusa_state_roundtrip_preserves_method_and_search_bounds(
     finally:
         plotter.on_close()
         plotter2.on_close()
+
+
+def test_live_preview_for_peak_and_onset_and_method_controls(
+    tmp_path: Path,
+) -> None:
+    from fusion_common import (
+        ChannelDescriptor,
+        MeasurementManifest,
+        MeasurementRecord,
+        save_fus,
+    )
+
+    from fusion_analysis.importers import load_fusion_measurement
+    from fusion_analysis.main_window import MainWindow
+
+    t_min = np.linspace(0.0, 10.0, 201)
+    temp_c = 400.0 + 30.0 * t_min
+    clean_y = np.where(t_min <= 4.0, 0.0, 1.5 * (t_min - 4.0))
+    clean_y = np.where(
+        t_min > 6.0, 3.0 * np.exp(-(((t_min - 6.0) / 1.0) ** 2)), clean_y
+    )
+    fus_p = tmp_path / "preview.fus"
+    save_fus(
+        MeasurementRecord(
+            manifest=MeasurementManifest(
+                sample="PreviewSample",
+                channels=[
+                    ChannelDescriptor(column="time", label="Время", unit="s"),
+                    ChannelDescriptor(
+                        column="temperature", label="Температура", unit="°C"
+                    ),
+                    ChannelDescriptor(column="dta", label="ДТА", unit="mV"),
+                ],
+            ),
+            data={"time": t_min * 60.0, "temperature": temp_c, "dta": clean_y},
+        ),
+        fus_p,
+    )
+
+    win = MainWindow(scale=1.0)
+    try:
+        win.measurement_data = load_fusion_measurement(fus_p)
+        win.init_measurement()
+        first_seg, *_ = win.plotter.segments_dta
+        win.plotter.select_curve_directly(first_seg)
+        win.sync_toolbar_enabled()
+
+        # Живое превью при создании пика
+        win.on_click_peaktool_start()
+        assert "peak" in win.plotter.preview_artists
+        assert "Площадь" in win.lbl_peak_preview.text()
+        win.spinbox_T1.setValue(2.5)
+        win.spinbox_T2.setValue(8.0)
+        assert "peak" in win.plotter.preview_artists
+        win.on_click_peaktool_done(apply=False)
+        assert win.plotter.preview_artists == {}
+        assert len(first_seg.peaks) == 0
+
+        # Применяем пик, проверяем живое превью Onset и переключение методов
+        win.on_click_peaktool_start()
+        win.spinbox_T1.setValue(2.5)
+        win.spinbox_T2.setValue(8.0)
+        win.on_click_peaktool_done(apply=True)
+        pk, *_ = first_seg.peaks
+        win.plotter.select_peak_directly(pk)
+        win.sync_toolbar_enabled()
+
+        win.on_click_onsettool_start()
+        assert "onset" in win.plotter.preview_artists
+        assert "Превью" in win.lbl_onset_preview.text()
+        assert win.spinbox_onset_window.isEnabled()
+
+        idx_lin = win.combobox_onset_method.findData(OnsetMethod.LINEAR_FRONT.value)
+        win.combobox_onset_method.setCurrentIndex(idx_lin)
+        assert not win.spinbox_onset_window.isEnabled()
+
+        idx_seg = win.combobox_onset_method.findData(OnsetMethod.SEGMENTED.value)
+        win.combobox_onset_method.setCurrentIndex(idx_seg)
+        assert not win.spinbox_onset_window.isEnabled()
+        assert len(win.plotter.preview_artists["onset"]["items"]) == 3
+        win.spinbox_onsettool_T1.setValue(2.8)
+        win.spinbox_onsettool_T2.setValue(5.8)
+
+        win.on_click_onsettool_done(apply=True)
+        assert win.plotter.preview_artists == {}
+        assert len(pk.onset_lines) == 1
+        created_ol, *_ = pk.onset_lines
+        assert created_ol.method is OnsetMethod.SEGMENTED
+    finally:
+        win.set_dirty(False)
+        win.close()
+        win.deleteLater()

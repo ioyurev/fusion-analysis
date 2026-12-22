@@ -19,6 +19,13 @@ class OnsetMethod(StrEnum):
     SEGMENTED = "segmented"
 
 
+ONSET_METHOD_LABELS: dict[OnsetMethod, str] = {
+    OnsetMethod.SAVGOL: "Касательная (Савицкий–Голей)",
+    OnsetMethod.LINEAR_FRONT: "Линейный фронт (МНК)",
+    OnsetMethod.SEGMENTED: "Излом база–фронт (регрессия)",
+}
+
+
 @dataclass(frozen=True)
 class OnsetComputationResult:
     """Результат расчёта характеристической точки Onset/End с субпиксельной точностью."""

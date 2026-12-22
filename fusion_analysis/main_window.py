@@ -312,6 +312,7 @@ class MainWindow(MainWindowUi):
         self.undo_stack = undo.AnalysisUndoStack()
         self.pending_snapshot: undo.AnalysisSnapshot | None = None
 
+        tools.bind_preview_signals(self)
         self._sc_escape = QtGui.QShortcut(QtGui.QKeySequence("Escape"), self)
         self._sc_escape.activated.connect(lambda: tools.cancel_active_tool(self))
         self._sc_delete = QtGui.QShortcut(QtGui.QKeySequence("Delete"), self)

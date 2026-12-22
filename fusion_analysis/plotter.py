@@ -29,8 +29,11 @@ from .plot_items import to_qcolor
 from .segment import CurveSegment, SegmentDTA
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from .config import PlotterSettings
     from .custom_widgets import MySpinBox
+    from .onset_math import OnsetMethod
 
 
 class Plotter(QtCore.QObject):
@@ -81,6 +84,8 @@ class Plotter(QtCore.QObject):
         self.selector2: Selector | None = None
         self.is_onset: bool = True
         self.last_png_dir: str = ""
+        self.preview_callback: Callable[[], None] | None = None
+        self.preview_artists: dict[str, dict[str, Any]] = {}
         if controls is not None:
             self.spinbox_t = controls.spinbox_t
             self.spinbox_T1 = controls.spinbox_T1
@@ -252,6 +257,8 @@ class Plotter(QtCore.QObject):
         self.holding_item = None
         self.shift_mode_curve = None
         self.shift_drag_start_y = None
+        self.preview_callback = None
+        canvas_mod.clear_preview_artists(self)
         self.clear()
         self.remove_segments()
         for ax, vb in self.extra_axes.values():
@@ -661,8 +668,15 @@ class Plotter(QtCore.QObject):
         self.sync_aux_axes_visibility()
         self.signal_split.emit((segment1, segment2, start_i))
 
-    def onsettool_done(self, apply: bool) -> None:
-        canvas_mod.onsettool_done(self, apply=apply)
+    def onsettool_done(
+        self,
+        apply: bool,
+        method: OnsetMethod | str = "savgol",
+        window_pts: int = 0,
+    ) -> None:
+        canvas_mod.onsettool_done(
+            self, apply=apply, method=method, window_pts=window_pts
+        )
 
     def onsettool_start(self, is_onset: bool) -> None:
         canvas_mod.onsettool_start(self, is_onset=is_onset)

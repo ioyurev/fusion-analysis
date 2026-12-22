@@ -5,10 +5,12 @@ from typing import TYPE_CHECKING
 from loguru import logger as log
 from PySide6 import QtWidgets
 
+from fusion_analysis import plot_canvas as canvas_mod
 from fusion_analysis import undo
 from fusion_analysis.custom_widgets import layoutSetEnabled
 from fusion_analysis.helpers import warning_message
 from fusion_analysis.measurement_data import display_channel_name
+from fusion_analysis.onset_math import OnsetMethod
 from fusion_analysis.peak_items import OnsetLine, Peak
 from fusion_analysis.plot_canvas import (
     get_combobox_channel_key,
@@ -279,22 +281,92 @@ def finish_split_tool(win: MainWindow, apply: bool) -> None:
     win.treewidget_paused = False
 
 
+_ONSET_HINTS: dict[OnsetMethod, str] = {
+    OnsetMethod.SAVGOL: "Выделите передний/задний фронт пика; окно 0 = автоподбор (только для касательной).",
+    OnsetMethod.LINEAR_FRONT: "Выделите прямолинейный участок фронта — прямая строится МНК без дифференцирования.",
+    OnsetMethod.SEGMENTED: "Захватите участок «база + прямой фронт» — излом и ±ΔX находятся кусочно-линейной регрессией.",
+}
+
+
+def bind_preview_signals(win: MainWindow) -> None:
+    win.spinbox_T1.valueChanged.connect(lambda _v: update_peak_preview(win))
+    win.spinbox_T2.valueChanged.connect(lambda _v: update_peak_preview(win))
+    win.combobox_baselinetype.currentIndexChanged.connect(
+        lambda _i: update_peak_preview(win)
+    )
+    win.spinbox_onsettool_T1.valueChanged.connect(lambda _v: update_onset_preview(win))
+    win.spinbox_onsettool_T2.valueChanged.connect(lambda _v: update_onset_preview(win))
+    win.combobox_onset_method.currentIndexChanged.connect(
+        lambda _i: update_onset_preview(win)
+    )
+    win.spinbox_onset_window.valueChanged.connect(lambda _v: update_onset_preview(win))
+
+
+def update_peak_preview(win: MainWindow) -> None:
+    if win.tab_widget.isHidden() or win.tab_widget.currentIndex() != 0:
+        return
+    curve = win.plotter.picked_curve or win.plotter.picked_segment
+    if curve is None:
+        return
+    text = canvas_mod.render_peak_preview(
+        win.plotter,
+        curve,
+        win.spinbox_T1.value(),
+        win.spinbox_T2.value(),
+        win.combobox_baselinetype.currentIndex(),
+    )
+    win.lbl_peak_preview.setText(text)
+
+
+def update_onset_preview(win: MainWindow) -> None:
+    if win.tab_widget.isHidden() or win.tab_widget.currentIndex() != 1:
+        return
+    peak = win.plotter.picked_peak
+    if peak is None:
+        return
+    raw_method = win.combobox_onset_method.currentData()
+    method = (
+        OnsetMethod(raw_method) if isinstance(raw_method, str) else OnsetMethod.SAVGOL
+    )
+    win.spinbox_onset_window.setEnabled(method is OnsetMethod.SAVGOL)
+    win.lbl_onset_hint.setText(_ONSET_HINTS[method])
+    text = canvas_mod.render_onset_preview(
+        win.plotter,
+        peak,
+        win.spinbox_onsettool_T1.value(),
+        win.spinbox_onsettool_T2.value(),
+        win.plotter.is_onset,
+        method,
+        int(win.spinbox_onset_window.value()),
+    )
+    win.lbl_onset_preview.setText(text)
+
+
 def start_onset_tool(win: MainWindow, is_onset: bool = True) -> None:
     if not isinstance(win.plotter.picked_item, Peak):
         warning_message("Пик не выбран.")
         return
-    if not win.combobox_xaxis.currentText():
+    if not get_combobox_channel_key(win.combobox_xaxis):
         return
     win.plotter.onsettool_start(is_onset)
+    win.plotter.preview_callback = lambda: update_onset_preview(win)
     win.tab_widget.setVisible(True)
     win.tab_widget.setCurrentIndex(1)
     set_toolbar_mode(win, True)
+    update_onset_preview(win)
 
 
 def finish_onset_tool(win: MainWindow, apply: bool) -> None:
+    win.plotter.preview_callback = None
+    canvas_mod.clear_preview_artists(win.plotter)
+    raw_method = win.combobox_onset_method.currentData()
+    method = (
+        OnsetMethod(raw_method) if isinstance(raw_method, str) else OnsetMethod.SAVGOL
+    )
+    win_pts = int(win.spinbox_onset_window.value())
     if apply:
         win.push_undo_snapshot()
-    win.plotter.onsettool_done(apply=apply)
+    win.plotter.onsettool_done(apply=apply, method=method, window_pts=win_pts)
     win.tab_widget.setVisible(False)
     set_toolbar_mode(win, False)
     if apply:
@@ -306,15 +378,19 @@ def start_peak_tool(win: MainWindow) -> None:
     if win.plotter.picked_curve is None and win.plotter.picked_segment is None:
         warning_message("Кривая не выбрана.")
         return
-    if not win.combobox_xaxis.currentText():
+    if not get_combobox_channel_key(win.combobox_xaxis):
         return
     win.plotter.peaktool_start()
+    win.plotter.preview_callback = lambda: update_peak_preview(win)
     win.tab_widget.setVisible(True)
     win.tab_widget.setCurrentIndex(0)
     set_toolbar_mode(win, True)
+    update_peak_preview(win)
 
 
 def finish_peak_tool(win: MainWindow, apply: bool) -> None:
+    win.plotter.preview_callback = None
+    canvas_mod.clear_preview_artists(win.plotter)
     if apply:
         win.push_undo_snapshot()
     win.plotter.peaktool_done(apply=apply)
