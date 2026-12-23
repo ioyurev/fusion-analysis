@@ -1,8 +1,7 @@
 from __future__ import annotations
 
-import time
-from dataclasses import asdict, replace
-from pathlib import Path
+from dataclasses import asdict
+from typing import TYPE_CHECKING
 
 import numpy as np
 from fusion_common import MeasurementRecord, resolve_ui_icon
@@ -10,30 +9,24 @@ from loguru import logger as log
 from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtMultimedia import QMediaPlayer
 
-from fusion_analysis.calibration_dialog import TemperatureTractDialog
 from fusion_analysis.calibration_info import is_temp_outside_calibration
-from fusion_analysis.importers import ALL_SUPPORTED_FILTER
-from fusion_analysis.video_overlay.dialogs import (
-    CropSelectionDialog,
-    OverlaySettingsDialog,
-)
-from fusion_analysis.video_overlay.ffmpeg_pipe import (
-    FFmpeg,
-    TempDirManager,
-    build_video_info,
-    resolve_ffmpeg_binary,
-)
+from fusion_analysis.video_overlay import export_controller as exp_ctrl
+from fusion_analysis.video_overlay.ffmpeg_pipe import TempDirManager
 from fusion_analysis.video_overlay.models import (
     LoadedVideoMeasurement,
     OverlapStatus,
     OverlaySessionState,
-    ProcessProgress,
-    ProcessResult,
-    RectangleGeometry,
-    load_video_measurement,
-    overlay_config,
     record_to_video_measurement,
 )
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from fusion_analysis.calibration_dialog import TemperatureTractDialog
+    from fusion_analysis.video_overlay.models import (
+        ProcessProgress,
+        ProcessResult,
+    )
 from fusion_analysis.video_overlay.renderer import VideoExportPipeline
 from fusion_analysis.video_overlay.tab_ui import VideoOverlayTabUi
 from fusion_analysis.video_overlay.timeline import (
@@ -113,10 +106,7 @@ class VideoOverlayTab(VideoOverlayTabUi):
             self._step_frame(delta)
 
     def _cancel_export(self) -> None:
-        if self.pipeline.isRunning():
-            self.btn_cancel_export.setEnabled(False)
-            self.lbl_eta.setText("Отмена экспорта...")
-            self.pipeline.stop()
+        exp_ctrl.cancel_export(self)
 
     def set_loaded_record(self, record: MeasurementRecord) -> None:
         loaded = record_to_video_measurement(record)
@@ -134,93 +124,10 @@ class VideoOverlayTab(VideoOverlayTabUi):
         self._update_telemetry_and_cursor(self.slider.value())
 
     def _pick_data_file(self) -> None:
-        fname, _ = QtWidgets.QFileDialog.getOpenFileName(  # noqa: PU001
-            self,
-            "Открыть файл измерения для видео-оверлея",
-            overlay_config.last_dirs.get("data", ""),
-            ALL_SUPPORTED_FILTER,
-        )
-        if not fname:
-            return
-        try:
-            data_path = Path(fname)
-            overlay_config.last_dirs["data"] = str(data_path.parent)
-            overlay_config.save()
-            loaded = load_video_measurement(data_path)
-            self._apply_loaded_measurement(loaded)
-        except Exception as exc:  # noqa: BLE001
-            log.opt(exception=True).bind(path=fname, error=repr(exc)).error(
-                "Failed to load measurement file in Video Overlay tab"
-            )
-            QtWidgets.QMessageBox.critical(
-                self,
-                "Ошибка чтения данных",
-                f"Не удалось загрузить файл: {exc}",
-            )
+        exp_ctrl.pick_data_file(self)
 
     def _pick_video_file(self) -> None:
-        for bin_name in ("ffmpeg", "ffprobe"):
-            try:
-                resolve_ffmpeg_binary(bin_name)
-            except FileNotFoundError as exc:
-                QtWidgets.QMessageBox.critical(
-                    self,
-                    "FFmpeg не найден",
-                    str(exc),
-                )
-                return
-
-        fname, _ = QtWidgets.QFileDialog.getOpenFileName(  # noqa: PU001
-            self,
-            "Выбрать видеофайл ВТА",
-            overlay_config.last_dirs.get("video", ""),
-            "Видео (*.asf *.mp4 *.avi *.mkv);;Все файлы (*.*)",
-        )
-        if not fname:
-            return
-        v_path = Path(fname)
-        overlay_config.last_dirs["video"] = str(v_path.parent)
-        overlay_config.save()
-        try:
-            self._stop_playback()
-            w, h = FFmpeg().get_resolution(v_path)  # noqa: PU001
-            self.pipeline.video_path_input = v_path
-            self.pipeline.crop_rect = None
-            self.btn_crop.setEnabled(True)
-            self.btn_reset_crop.setEnabled(False)
-            self.edit_video.setText(str(v_path))
-            vinfo = build_video_info(v_path, crop_rect=None)
-            self.session.video_info = vinfo
-            log.bind(
-                path=str(vinfo.path),
-                input_width=vinfo.input_width,
-                input_height=vinfo.input_height,
-                fps_nominal=round(vinfo.fps_nominal, 3),
-                real_fps=(
-                    round(vinfo.real_fps, 3) if vinfo.real_fps is not None else None
-                ),
-                total_frames=vinfo.total_frames,
-                duration_sec=round(vinfo.duration_sec, 3),
-                codec_name=vinfo.codec_name,
-                pix_fmt=vinfo.pix_fmt,
-                timestamps_available=vinfo.timestamps_available,
-                first_timestamp_sec=vinfo.first_timestamp_sec,
-                last_timestamp_sec=vinfo.last_timestamp_sec,
-            ).info("Loaded video stream in Video Overlay tab")
-            self.video_preview.clear_export_pixmap()
-            self.video_preview.set_video_geometry(w, h, crop_rect=None)
-            self._refresh_timeline_and_aligned()
-            self._refresh_info_panel()
-            self._load_media_player_source(v_path)
-        except Exception as exc:  # noqa: BLE001
-            log.opt(exception=True).bind(path=str(v_path), error=repr(exc)).error(
-                "Failed to open video file in Video Overlay tab"
-            )
-            QtWidgets.QMessageBox.critical(
-                self,
-                "Ошибка видеофайла",
-                f"Не удалось открыть видео: {exc}",
-            )
+        exp_ctrl.pick_video_file(self)
 
     def _load_media_player_source(self, video_path: Path) -> None:
         if self.session.video_info is not None:
@@ -477,178 +384,31 @@ class VideoOverlayTab(VideoOverlayTabUi):
         self.session_info.set_aligned_info(self.session.aligned_info)
 
     def _open_crop_dialog(self) -> None:
-        if self.pipeline.video_path_input is None:
-            return
-        self._stop_playback()
-        ts_arr = (
-            self.session.video_info.timestamps_sec
-            if self.session.video_info is not None
-            else None
-        )
-        dlg = CropSelectionDialog(
-            self.pipeline.video_path_input,
-            initial_rect=self.pipeline.crop_rect,
-            timestamps_sec=ts_arr,
-            parent=self,
-        )
-        if dlg.exec() == QtWidgets.QDialog.DialogCode.Accepted:
-            self._apply_crop(dlg.get_crop_rect())
-
-    def _apply_crop(self, rect: RectangleGeometry) -> None:
-        self.pipeline.crop_rect = rect
-        if self.session.video_info is not None:
-            self.session.video_info = replace(self.session.video_info, crop_rect=rect)
-            self._refresh_info_panel()
-        self.video_preview.set_video_geometry(
-            self.session.video_info.input_width if self.session.video_info else 1920,
-            self.session.video_info.input_height if self.session.video_info else 1080,
-            crop_rect=rect,
-        )
-        self.btn_reset_crop.setEnabled(True)
-        if self.slider.isEnabled():
-            self.media_player.setPosition(self._frame_index_to_ms(self.slider.value()))
+        exp_ctrl.open_crop_dialog(self)
 
     def _reset_crop(self) -> None:
-        self.pipeline.crop_rect = None
-        if self.session.video_info is not None:
-            self.session.video_info = replace(self.session.video_info, crop_rect=None)
-            self.video_preview.set_video_geometry(
-                self.session.video_info.input_width,
-                self.session.video_info.input_height,
-                crop_rect=None,
-            )
-            self._refresh_info_panel()
-        self.btn_reset_crop.setEnabled(False)
-        if self.slider.isEnabled():
-            self.media_player.setPosition(self._frame_index_to_ms(self.slider.value()))
+        exp_ctrl.reset_crop(self)
 
     def _open_overlay_settings(self) -> None:
-        OverlaySettingsDialog(parent=self).exec()
-
-    def _set_controls_enabled(self, enabled: bool) -> None:
-        for w in (
-            self.btn_data,
-            self.btn_video,
-            self.btn_crop,
-            self.btn_settings,
-            self.cb_excel,
-            self.slider,
-            self.btn_play,
-            self.btn_prev_frame,
-            self.btn_next_frame,
-        ):
-            w.setEnabled(enabled)
-        self.btn_reset_crop.setEnabled(enabled and self.pipeline.crop_rect is not None)
-        tl = self.pipeline.timeline
-        self.btn_export.setEnabled(
-            enabled and tl is not None and tl.status is not OverlapStatus.NONE
-        )
-        self.btn_cancel_export.setEnabled(not enabled)
+        exp_ctrl.open_overlay_settings(self)
 
     def _start_export(self) -> None:
-        self._stop_playback()
-        if self.pipeline.data is None or self.pipeline.timeline is None:
-            return
-        fname, _ = QtWidgets.QFileDialog.getSaveFileName(  # noqa: PU001
-            self,
-            "Сохранить видео с оверлеем",
-            overlay_config.last_dirs.get("export_mp4", ""),
-            "Видео MP4 (*.mp4)",
-        )
-        if not fname:
-            return
-        out_path = Path(fname)
-        if out_path.suffix.lower() != ".mp4":
-            out_path = out_path.with_suffix(".mp4")
-        overlay_config.last_dirs["export_mp4"] = str(out_path.parent)
-        overlay_config.save()
-
-        self._set_controls_enabled(False)
-        self.render_start_time = time.perf_counter()
-        self.current_render_fps = 0.0
-        self.pipeline.video_path_output = out_path
-        if self.cb_excel.isChecked():
-            try:
-                self.pipeline.data.to_excel(out_path.with_suffix(".xlsx"))
-            except Exception as exc:  # noqa: BLE001
-                log.bind(error=str(exc)).warning("Excel export failed")
-        self.pipeline.start()
+        exp_ctrl.start_export(self)
 
     def _on_stage_finished(self, tpl: tuple[int, str, str]) -> None:
-        total, _, _ = tpl
-        self.progressbar.setValue(0)
-        self.progressbar.setMaximum(max(1, int(total)))
+        exp_ctrl.on_stage_finished(self, tpl)
 
     def _on_fps_updated(self, fps: float) -> None:
-        self.current_render_fps = fps
-        self._update_eta_label()
+        exp_ctrl.on_fps_updated(self, fps)
 
     def _on_stage_progress(self, progress: ProcessProgress) -> None:
-        self.progressbar.setValue(progress.value)
-        self._update_eta_label()
-        if progress.frame is not None:
-            self.video_preview.show_export_pixmap(progress.frame.to_pixmap())
-
-    def _update_eta_label(self) -> None:
-        if self.render_start_time is None:
-            return
-        elapsed = time.perf_counter() - self.render_start_time
-        el_s = f"{int(elapsed // 60):02d}:{int(elapsed % 60):02d}"
-        rem = max(0, self.progressbar.maximum() - self.progressbar.value())
-        eta_s = (
-            f"{int((rem / self.current_render_fps) // 60):02d}:{int((rem / self.current_render_fps) % 60):02d}"
-            if self.current_render_fps > 0 and rem > 0
-            else "--:--"
-        )
-        self.lbl_eta.setText(
-            f"FPS: {self.current_render_fps:.1f} | Прошло: {el_s} | Осталось: {eta_s}"
-        )
+        exp_ctrl.on_stage_progress(self, progress)
 
     def _on_work_finished(self, res: ProcessResult) -> None:
-        self.render_start_time = None
-        TempDirManager.cleanup()
-        self._set_controls_enabled(True)
-        self.progressbar.setValue(0)
-        self.video_preview.clear_export_pixmap()
-        was_cancelled = (
-            self.pipeline.cv_agent is not None and self.pipeline.cv_agent.is_interrupted
-        )
-        if res.is_success and was_cancelled:
-            self.lbl_eta.setText("Экспорт видео отменён")
-            QtWidgets.QMessageBox.information(
-                self, "Экспорт отменён", "Экспорт видео был отменён."
-            )
-        elif res.is_success:
-            self.lbl_eta.setText("Экспорт видео успешно завершён")
-            QtWidgets.QMessageBox.information(
-                self, "Готово", "Обработка и экспорт видео завершены."
-            )
-        else:
-            self.lbl_eta.setText("Ошибка при обработке видео")
-            detail = res.error_message or "Подробности записаны в журнал работы (F12)."
-            box = QtWidgets.QMessageBox(self)
-            box.setIcon(QtWidgets.QMessageBox.Icon.Critical)
-            box.setWindowTitle("Ошибка экспорта")
-            box.setText(f"Не удалось завершить экспорт видео:\n{detail}")
-            if res.traceback_msg:
-                box.setDetailedText(res.traceback_msg)
-            box.exec()
+        exp_ctrl.on_work_finished(self, res)
 
     def _open_tract_dialog(self) -> None:
-        tract = (
-            self.session.measurement.info.tract_summary
-            if self.session.measurement is not None
-            else None
-        )
-        if tract is None:
-            return
-        if self.tract_dialog is None:
-            self.tract_dialog = TemperatureTractDialog(tract, parent=self)
-        else:
-            self.tract_dialog.set_summary(tract)
-        self.tract_dialog.show()
-        self.tract_dialog.raise_()
-        self.tract_dialog.activateWindow()
+        exp_ctrl.open_tract_dialog(self)
 
     def shutdown(self) -> None:
         if self.tract_dialog is not None:

@@ -12,8 +12,8 @@ from fusion_analysis.video_overlay.ffmpeg_pipe import (
     VideoContext,
     get_available_codecs,
 )
+from fusion_analysis.video_overlay.frame_drawing import CVFrame
 from fusion_analysis.video_overlay.models import RectangleGeometry, overlay_config
-from fusion_analysis.video_overlay.renderer import CVFrame
 from fusion_analysis.video_overlay.widgets import AspectRatioLabel
 
 if TYPE_CHECKING:

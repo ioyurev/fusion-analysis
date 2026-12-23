@@ -1,3 +1,8 @@
+from fusion_analysis.video_overlay.frame_drawing import (
+    CVFrame,
+    GraphOverlay,
+    make_frame,
+)
 from fusion_analysis.video_overlay.models import (
     AlignedInfo,
     Alignment,
@@ -17,12 +22,9 @@ from fusion_analysis.video_overlay.models import (
     record_to_video_measurement,
 )
 from fusion_analysis.video_overlay.renderer import (
-    CVFrame,
     CVProcessor,
     FrameRenderer,
-    GraphOverlay,
     VideoExportPipeline,
-    make_frame,
 )
 from fusion_analysis.video_overlay.timeline import (
     AlignedData,
