@@ -321,6 +321,9 @@ class SegmentDTA(CurveSegment):
 
     def split(self, x: float) -> tuple[SegmentDTA, SegmentDTA]:
         i = find_nearest(self._df["Time"], x)
+        vis_map = {
+            ch_name: c_seg.get_visible() for ch_name, c_seg in self.curves.items()
+        }
         df1: SegmentTable = {k: v[:i].copy() for k, v in self._df.items()}
         df2: SegmentTable = {k: v[i:].copy() for k, v in self._df.items()}
         t_type1, _ = classify_segment_thermal_type(df1[self._temp_axis])  # noqa: PU001
@@ -341,6 +344,10 @@ class SegmentDTA(CurveSegment):
             color=self._plotter.resolve_segment_color(t_type2),
             temp_axis=self._temp_axis,
         )
+        for seg_new in (seg1, seg2):
+            for ch_name, c_seg in seg_new.curves.items():
+                if ch_name in vis_map:
+                    c_seg.set_visible(vis_map[ch_name])
         return seg1, seg2
 
     def set_visible_all(self, visible: bool) -> None:

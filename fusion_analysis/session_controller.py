@@ -345,6 +345,10 @@ def init_measurement(win: MainWindow) -> None:
         artist = win.plotter.addSegment(
             df=df, index=index, thermal_type=thermal_type, temp_axis=string
         )
+        if win.measurement_data.has_tempdata:
+            for ch_name, c_seg in artist.curves.items():
+                if ch_name.lower().startswith("emf"):
+                    c_seg.set_visible(False)
         artists.append(artist)
     win.treewidget_handler.init(artists, has_massdata=win.measurement_data.has_massdata)
 

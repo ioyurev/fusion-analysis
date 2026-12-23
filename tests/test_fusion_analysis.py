@@ -31,7 +31,7 @@ from fusion_analysis.importers import (
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from PySide6.QtWidgets import QWidget
+    from PySide6.QtWidgets import QApplication, QWidget
 
 
 def test_config_roundtrip_fixes_color_slice_bug(tmp_path: Path) -> None:
@@ -739,3 +739,147 @@ def test_g5_spotlight_modeless_peak_inspector_and_summary_table(
         tbl.close()
         tbl.deleteLater()
         plotter.on_close()
+
+
+def test_split_preserves_curve_visibility_and_default_emf_hidden(
+    tmp_path: Path,
+    qapp: QApplication,
+    fail_on_unhandled_qt_exception: list[str],
+) -> None:
+    from PySide6.QtCore import Qt
+
+    from fusion_analysis.main_window import MainWindow
+
+    assert qapp is not None
+    t_s = np.linspace(0.0, 600.0, 121)
+    temp_c = 100.0 + 5.0 * (t_s / 60.0)
+    emf_mv = np.linspace(1.0, 10.0, 121)
+    dta_mv = np.exp(-(((t_s / 60.0) - 5.0) ** 2) / 0.5)
+
+    fus_with_temp = tmp_path / "with_temp.fus"
+    save_fus(
+        MeasurementRecord(
+            manifest=MeasurementManifest(
+                sample="WithTemp",
+                channels=[
+                    ChannelDescriptor(column="time", label="Время", unit="s"),
+                    ChannelDescriptor(column="emf", label="ЭДС", unit="mV"),
+                    ChannelDescriptor(
+                        column="temperature", label="Температура", unit="°C"
+                    ),
+                    ChannelDescriptor(column="dta", label="ДТА", unit="mV"),
+                ],
+            ),
+            data={
+                "time": t_s,
+                "emf": emf_mv,
+                "temperature": temp_c,
+                "dta": dta_mv,
+            },
+        ),
+        fus_with_temp,
+    )
+
+    fusa_emf_on = tmp_path / "emf_visible.fusa"
+    save_fus(
+        MeasurementRecord(
+            manifest=MeasurementManifest(
+                sample="EmfOn",
+                channels=[
+                    ChannelDescriptor(column="time", label="Время", unit="s"),
+                    ChannelDescriptor(column="emf", label="ЭДС", unit="mV"),
+                    ChannelDescriptor(
+                        column="temperature", label="Температура", unit="°C"
+                    ),
+                ],
+                analysis_state={
+                    "segments": [
+                        {
+                            "curves": {
+                                "EMF": {"visible": True},
+                                "Temp.": {"visible": True},
+                            }
+                        }
+                    ]
+                },
+            ),
+            data={"time": t_s, "emf": emf_mv, "temperature": temp_c},
+        ),
+        fusa_emf_on,
+    )
+
+    fus_emf_only = tmp_path / "emf_only.fus"
+    save_fus(
+        MeasurementRecord(
+            manifest=MeasurementManifest(
+                sample="EmfOnly",
+                channels=[
+                    ChannelDescriptor(column="time", label="Время", unit="s"),
+                    ChannelDescriptor(column="emf", label="ЭДС", unit="mV"),
+                ],
+            ),
+            data={"time": t_s, "emf": emf_mv},
+        ),
+        fus_emf_only,
+    )
+
+    win = MainWindow(scale=1.0)
+    try:
+        # 1. При наличии температуры EMF скрыта по умолчанию
+        win.measurement_data = load_fusion_measurement(fus_with_temp)
+        win.init_measurement()
+        seg0, *_ = win.plotter.segments_dta
+        assert seg0.curves["Temp."].get_visible() is True
+        assert seg0.curves["DTA"].get_visible() is True
+        assert seg0.curves["EMF"].get_visible() is False
+        emf_item = win.treewidget_handler.curve_items[(0, "EMF")]
+        assert emf_item.checkState(0) == Qt.CheckState.Unchecked
+        emf_ax, _ = win.plotter.extra_axes["EMF"]  # noqa: PU001
+        assert not emf_ax.isVisible()
+
+        # 2. Разрезание сохраняет видимость (оставляем только Temp.)
+        seg0.curves["DTA"].set_visible(False)
+        win.plotter.select_curve_directly(seg0.curves["Temp."])
+        win.on_click_splittool_start()
+        win.spinbox_t.setValue(5.0)
+        win.on_click_splittool_done(apply=True)
+        assert len(win.plotter.segments_dta) == 2
+        for seg_i, seg_new in enumerate(win.plotter.segments_dta):
+            assert seg_new.curves["Temp."].get_visible() is True
+            assert seg_new.curves["DTA"].get_visible() is False
+            assert seg_new.curves["EMF"].get_visible() is False
+            assert (
+                win.treewidget_handler.curve_items[(seg_i, "Temp.")].checkState(0)
+                == Qt.CheckState.Checked
+            )
+            assert (
+                win.treewidget_handler.curve_items[(seg_i, "DTA")].checkState(0)
+                == Qt.CheckState.Unchecked
+            )
+            assert (
+                win.treewidget_handler.curve_items[(seg_i, "EMF")].checkState(0)
+                == Qt.CheckState.Unchecked
+            )
+        emf_ax_after, _ = win.plotter.extra_axes["EMF"]  # noqa: PU001
+        assert not emf_ax_after.isVisible()
+
+        # 3. В проекте .fusa явная видимость EMF восстанавливается
+        win.set_dirty(False)
+        win.on_click_close()
+        win.measurement_data = load_fusion_measurement(fusa_emf_on)
+        win.init_measurement()
+        seg_fusa, *_ = win.plotter.segments_dta
+        assert seg_fusa.curves["EMF"].get_visible() is True
+
+        # 4. Без канала температуры EMF остаётся видимой по умолчанию
+        win.set_dirty(False)
+        win.on_click_close()
+        win.measurement_data = load_fusion_measurement(fus_emf_only)
+        win.init_measurement()
+        seg_only, *_ = win.plotter.segments_dta
+        assert seg_only.curves["EMF"].get_visible() is True
+        assert fail_on_unhandled_qt_exception == []
+    finally:
+        win.set_dirty(False)
+        win.close()
+        win.deleteLater()
