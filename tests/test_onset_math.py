@@ -8,7 +8,7 @@ import pytest
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from PySide6.QtWidgets import QWidget
+    from PySide6.QtWidgets import QApplication, QWidget
 
 from fusion_analysis.measurement_data import ThermalType
 from fusion_analysis.onset_math import OnsetMethod, compute_robust_onset
@@ -271,6 +271,78 @@ def test_live_preview_for_peak_and_onset_and_method_controls(
         win.on_click_undo()
         restored_seg, *_ = win.plotter.segments_dta
         assert len(restored_seg.peaks[0].onset_lines) == 2  # noqa: MI001
+    finally:
+        win.set_dirty(False)
+        win.close()
+        win.deleteLater()
+
+
+def test_selector_nonzero_start_no_unhandled_qt_exception(
+    tmp_path: Path,
+    qapp: QApplication,
+    fail_on_unhandled_qt_exception: list[str],
+) -> None:
+    from fusion_common import (
+        ChannelDescriptor,
+        MeasurementManifest,
+        MeasurementRecord,
+        save_fus,
+    )
+
+    from fusion_analysis.importers import load_fusion_measurement
+    from fusion_analysis.main_window import MainWindow
+
+    assert qapp is not None
+    # Регресс-тест на реальный сценарий Platinum.Tda: t_min > 0.0 (сдвигает QDoubleSpinBox при setRange)
+    t_min = np.linspace(0.5, 10.5, 201)
+    temp_c = 400.0 + 30.0 * t_min
+    clean_y = np.where(t_min <= 4.5, 0.0, 1.5 * (t_min - 4.5))
+    clean_y = np.where(
+        t_min > 6.5, 3.0 * np.exp(-(((t_min - 6.5) / 1.0) ** 2)), clean_y
+    )
+    fus_p = tmp_path / "nonzero_start.fus"
+    save_fus(
+        MeasurementRecord(
+            manifest=MeasurementManifest(
+                sample="NonZeroStart",
+                channels=[
+                    ChannelDescriptor(column="time", label="Время", unit="s"),
+                    ChannelDescriptor(
+                        column="temperature", label="Температура", unit="°C"
+                    ),
+                    ChannelDescriptor(column="dta", label="ДТА", unit="mV"),
+                ],
+            ),
+            data={"time": t_min * 60.0, "temperature": temp_c, "dta": clean_y},
+        ),
+        fus_p,
+    )
+
+    win = MainWindow(scale=1.0)
+    try:
+        win.measurement_data = load_fusion_measurement(fus_p)
+        win.init_measurement()
+        first_seg, *_ = win.plotter.segments_dta
+        win.plotter.select_curve_directly(first_seg)
+        win.sync_toolbar_enabled()
+
+        win.on_click_peaktool_start()
+        assert win.plotter.selector1 is not None
+        assert win.plotter.selector1.line is not None
+        assert win.plotter.selector2 is not None
+        assert win.plotter.selector2.line is not None
+        win.spinbox_T1.setValue(2.5)
+        win.spinbox_T2.setValue(8.5)
+        win.on_click_peaktool_done(apply=True)
+
+        pk, *_ = first_seg.peaks
+        win.plotter.select_peak_directly(pk)
+        win.sync_toolbar_enabled()
+        win.on_click_onsettool_start()
+        assert win.plotter.selector1 is not None
+        assert win.plotter.selector1.line is not None
+        win.on_click_onsettool_done(apply=False)
+        assert fail_on_unhandled_qt_exception == []
     finally:
         win.set_dirty(False)
         win.close()

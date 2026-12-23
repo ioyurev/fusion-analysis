@@ -71,14 +71,12 @@ class Selector:
     ) -> None:
         self.vb = vb
         self.spinbox = spinbox
-        self.spinbox.selector = self
         self._on_changed = on_changed
         self.limit_x1 = min(float(limit_x1), float(limit_x2))
         self.limit_x2 = max(float(limit_x1), float(limit_x2))
-        self.spinbox.setRange(self.limit_x1, self.limit_x2)
-        self.spinbox.setValue(float(x), block_signal=True)
+        clamped = max(self.limit_x1, min(self.limit_x2, float(x)))
         self.line = pg.InfiniteLine(
-            pos=float(x),
+            pos=clamped,
             angle=90,
             movable=True,
             bounds=(self.limit_x1, self.limit_x2),
@@ -87,6 +85,13 @@ class Selector:
         )
         self.line.sigPositionChanged.connect(self._on_line_dragged)
         self.vb.addItem(self.line)
+        prev_blocked = self.spinbox.blockSignals(True)
+        try:
+            self.spinbox.setRange(self.limit_x1, self.limit_x2)
+            self.spinbox.setValue(clamped, block_signal=True)
+        finally:
+            self.spinbox.blockSignals(prev_blocked)
+        self.spinbox.selector = self
 
     def _on_line_dragged(self) -> None:
         self.spinbox.setValue(float(self.line.value()), block_signal=True)
