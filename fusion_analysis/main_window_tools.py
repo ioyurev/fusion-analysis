@@ -9,7 +9,8 @@ from fusion_analysis import undo
 from fusion_analysis.custom_widgets import layoutSetEnabled
 from fusion_analysis.helpers import warning_message
 from fusion_analysis.measurement_data import display_channel_name
-from fusion_analysis.peak_items import OnsetLine, Peak
+from fusion_analysis.onset_item import OnsetLine
+from fusion_analysis.peak_items import Peak
 from fusion_analysis.plot_canvas import (
     get_combobox_channel_key,
     set_combobox_channel_key,

@@ -20,7 +20,8 @@ from fusion_analysis.custom_widgets import (
     update_child_items_state,
 )
 from fusion_analysis.measurement_data import display_channel_name
-from fusion_analysis.peak_items import MyAnn, OnsetLine, Peak
+from fusion_analysis.onset_item import OnsetLine
+from fusion_analysis.peak_items import MyAnn, Peak
 from fusion_analysis.segment import CurveSegment
 from fusion_analysis.segment_properties_window import PeakPropertiesWindow
 

@@ -2,21 +2,20 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-import numpy as np
 import pyqtgraph as pg
 from loguru import logger as log
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from . import analysis_state as state_io
 from . import plot_canvas as canvas_mod
-from .helpers import centered_moving_average, compute_padded_limits
+from . import plot_preview as preview_mod
 from .measurement_data import (
     SegmentTable,
     ThermalType,
     display_channel_name,
-    raw_key_for,
 )
-from .peak_items import OnsetLine, Peak
+from .onset_item import OnsetLine
+from .peak_items import Peak
 from .plot_canvas import (
     PickedArtist,
     PlotCanvas,
@@ -24,7 +23,7 @@ from .plot_canvas import (
     Selector,
     get_combobox_channel_key,
 )
-from .plot_items import MyAnn, to_qcolor
+from .plot_items import MyAnn
 from .segment import CurveSegment, SegmentDTA
 
 if TYPE_CHECKING:
@@ -128,7 +127,7 @@ class Plotter(QtCore.QObject):
     def _ensure_channel_axis(
         self, channel_name: str, color_hex: str = "#64748B"
     ) -> tuple[pg.AxisItem, pg.ViewBox]:
-        return canvas_mod.ensure_channel_axis(self, channel_name, color_hex=color_hex)
+        return preview_mod.ensure_channel_axis(self, channel_name, color_hex=color_hex)
 
     def apply_antialias(self, enabled: bool) -> None:
         flag = bool(enabled)
@@ -148,7 +147,7 @@ class Plotter(QtCore.QObject):
             self.signal_png_exported.emit(fname)
 
     def _apply_color_scheme(self, scheme: QtCore.Qt.ColorScheme) -> None:
-        canvas_mod.apply_plotter_color_scheme(self, scheme)
+        preview_mod.apply_plotter_color_scheme(self, scheme)
 
     def _sync_aux_viewboxes(self) -> None:
         rect = self.main_vb.sceneBoundingRect()
@@ -182,7 +181,7 @@ class Plotter(QtCore.QObject):
         self.shift_mode_curve = None
         self.shift_drag_start_y = None
         self.preview_callback = None
-        canvas_mod.clear_preview_artists(self)
+        preview_mod.clear_preview_artists(self)
         self.clear()
         self.remove_segments()
         for ax, vb in self.extra_axes.values():
@@ -211,7 +210,7 @@ class Plotter(QtCore.QObject):
         self.picked_curve = None
         self.picked_peak = None
         self.picked_segment = None
-        canvas_mod.apply_data_spotlight(self, None)
+        preview_mod.apply_data_spotlight(self, None)
         self.signal_pick.emit(None)
 
     def handle_mouse_press(
@@ -249,7 +248,7 @@ class Plotter(QtCore.QObject):
         self.picked_segment = curve.parent_segment
         self.picked_peak = None
         curve.setPickEffect(True)
-        canvas_mod.apply_data_spotlight(self, curve.channel_name)
+        preview_mod.apply_data_spotlight(self, curve.channel_name)
 
     def select_peak_directly(self, peak: Peak) -> None:
         self._unpick_all()
@@ -258,7 +257,7 @@ class Plotter(QtCore.QObject):
         self.picked_curve = peak.segment
         self.picked_segment = peak.segment.parent_segment
         peak.setPickEffect(True)
-        canvas_mod.apply_data_spotlight(self, peak.segment.channel_name)
+        preview_mod.apply_data_spotlight(self, peak.segment.channel_name)
 
     def _select_picked_item(
         self,
@@ -286,7 +285,7 @@ class Plotter(QtCore.QObject):
             target = item.parent if isinstance(item, MyAnn) else item
             self.signal_cm.emit((target, global_pos))
         active_ch = self.picked_curve.channel_name if self.picked_curve else None
-        canvas_mod.apply_data_spotlight(self, active_ch)
+        preview_mod.apply_data_spotlight(self, active_ch)
         self.picked_item = item
         self.signal_pick.emit(item)
 
@@ -310,37 +309,10 @@ class Plotter(QtCore.QObject):
 
     def autoscale(self, redraw: bool = True) -> None:
         _ = redraw
-        self.autoscale_xaxis()
-        self._autoscale_vb(self.main_vb)
-        for ax, vb in self.extra_axes.values():
-            if ax.isVisible():
-                self._autoscale_vb(vb)
-        self._update_exo_pos()
-
-    def _autoscale_vb(self, target_vb: pg.ViewBox) -> None:
-        visible_lines = [
-            c_seg
-            for seg in self.segments_dta
-            for c_seg in seg.curves.values()
-            if c_seg.get_visible() and c_seg.vb is target_vb
-        ]
-        y_arrays = [line.get_ydata() for line in visible_lines]
-        limits = compute_padded_limits(y_arrays, pad_fraction=0.05)
-        if limits is not None:
-            target_vb.setYRange(limits[0], limits[1], padding=0.0)  # noqa: MI001
+        preview_mod.autoscale_plotter(self)
 
     def autoscale_xaxis(self) -> None:
-        if not self.segments_dta:
-            return
-        x_arrays = [
-            c_seg.get_xdata()
-            for seg in self.segments_dta
-            for c_seg in seg.curves.values()
-            if c_seg.get_visible()
-        ]
-        limits = compute_padded_limits(x_arrays, pad_fraction=0.03)
-        if limits is not None:
-            self.main_vb.setXRange(limits[0], limits[1], padding=0.0)  # noqa: MI001
+        preview_mod.autoscale_xaxis(self)
 
     def getCurrentXaxis(self) -> str:
         if hasattr(self, "combobox_xaxis"):
@@ -348,7 +320,7 @@ class Plotter(QtCore.QObject):
         return "Time"
 
     def sync_aux_axes_visibility(self) -> None:
-        canvas_mod.sync_aux_axes_visibility(self)
+        preview_mod.sync_aux_axes_visibility(self)
 
     def _reattach_segment_curves(self, seg: SegmentDTA) -> None:
         for c_seg in seg.curves.values():
@@ -363,109 +335,27 @@ class Plotter(QtCore.QObject):
                 self.items.append(c_seg)
 
     def updateAxes(self) -> None:
-        xaxis = self.getCurrentXaxis()
-        yaxis = self.current_yaxis
-        self.set_xlabel(xaxis)
-        y_disp = display_channel_name(yaxis)
-        y_unit = self.get_units(yaxis) if yaxis in self.units else ""
-        self.main_plot.setLabel(
-            "left",
-            f"{y_disp}, {y_unit}" if y_unit else y_disp,
-            color="#0284C7",
-        )
-        for segment in self.segments_dta:
-            segment.set_axes(xaxis=xaxis, yaxis=yaxis)
-            self._reattach_segment_curves(segment)
-        self.sync_aux_axes_visibility()
-        self._sync_aux_viewboxes()
-        self.autoscale()
+        preview_mod.update_plotter_axes(self)
 
     def add_derivative_for_channel(
         self,
         source_col: str,
         order: int = 1,
     ) -> str:
-        xaxis = self.getCurrentXaxis() or "Time"
-        self.deriv_channel = source_col
-        col_name = (
-            f"d({source_col})/d({xaxis})"
-            if order == 1
-            else f"d²({source_col})/d({xaxis})²"
-        )
-        for seg in self.segments_dta:
-            d_curve = seg.add_or_update_derivative_curve(source_col, xaxis, order=order)
-            d_curve.detach_all()
-            vb = self.target_vb_for_curve(d_curve)
-            d_curve.attach_to(vb)
-            if d_curve not in self.items:
-                self.items.append(d_curve)
-        self.sync_aux_axes_visibility()
-        self._sync_aux_viewboxes()
-        self.autoscale()
-        return col_name
+        return preview_mod.add_derivative_for_channel(self, source_col, order=order)
 
     def remove_derivative_channel(self, col_name: str) -> None:
-        for seg in self.segments_dta:
-            c_seg = seg.curves.pop(col_name, None)
-            if c_seg is not None:
-                c_seg.detach_all()
-                if c_seg in self.items:
-                    self.items.remove(c_seg)
-            seg.df.pop(col_name, None)
-            seg.df.pop(raw_key_for(col_name), None)
-        self.sync_aux_axes_visibility()
-        self.autoscale()
+        preview_mod.remove_derivative_channel(self, col_name)
 
     def show_smoothing_ghost(self, channel: str) -> None:
-        self.clear_smoothing_ghost(redraw=False)
-        rk = raw_key_for(channel)
-        xaxis = self.getCurrentXaxis() or "Time"
-        for seg in self.segments_dta:
-            c_seg = seg.curves.get(channel)
-            if c_seg is None or not c_seg.get_visible():
-                continue
-            raw_arr = seg.df.get(rk, seg.df.get(channel))
-            if raw_arr is None or xaxis not in seg.df:
-                continue
-            x_arr = np.asarray(seg.df[xaxis], dtype=float)
-            y_raw = np.asarray(raw_arr, dtype=float)
-            target_vb = c_seg.vb or self.main_vb
-            col = to_qcolor(c_seg.get_color())
-            col.setAlpha(75)
-            ghost = pg.PlotCurveItem(x_arr, y_raw, pen=pg.mkPen(col, width=1.2))
-            target_vb.addItem(ghost)
-            self.ghost_lines.append((target_vb, ghost))
+        preview_mod.show_smoothing_ghost(self, channel)
 
     def clear_smoothing_ghost(self, redraw: bool = True) -> None:
         _ = redraw
-        for vb, ghost in self.ghost_lines:
-            vb.removeItem(ghost)
-        self.ghost_lines.clear()
+        preview_mod.clear_smoothing_ghost(self)
 
     def apply_live_smoothing(self, channel: str, window_spin: int) -> None:
-        self.smoothing_windows[channel] = int(window_spin)
-        win_pts = max(1, 10 * int(window_spin)) if int(window_spin) > 1 else 1
-        rk = raw_key_for(channel)
-        xaxis = self.getCurrentXaxis() or "Time"
-        for seg in self.segments_dta:
-            raw_arr = seg.df.get(rk, seg.df.get(channel))
-            if raw_arr is not None:
-                if rk not in seg.df:
-                    seg.df[rk] = np.asarray(raw_arr, dtype=float).copy()
-                seg.df[channel] = (
-                    centered_moving_average(seg.df[rk], win_pts)
-                    if win_pts > 1
-                    else seg.df[rk].copy()
-                )
-            if channel in seg.curves:
-                seg.curves[channel].sync_curve_axes(xaxis)
-            updated_derivs = seg.recompute_dependent_derivatives(channel, xaxis)
-            for d_col in updated_derivs:
-                d_curve = seg.curves[d_col]
-                if d_curve.vb is None:
-                    d_curve.attach_to(self.target_vb_for_curve(d_curve))
-        self.show_smoothing_ghost(channel)
-        self.autoscale()
+        preview_mod.apply_live_smoothing(self, channel, window_spin)
 
     def remove_segments(self) -> None:
         self.segments_dta.clear()

@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING, Any
 
 from loguru import logger as log
 
-from .peak_items import OnsetLine
+from .onset_item import OnsetLine
 from .plot_items import to_qcolor
 
 if TYPE_CHECKING:

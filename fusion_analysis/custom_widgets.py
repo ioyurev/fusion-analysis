@@ -11,7 +11,8 @@ from fusion_analysis.measurement_data import (
     classify_segment_thermal_type,
     display_channel_name,
 )
-from fusion_analysis.peak_items import OnsetLine, Peak
+from fusion_analysis.onset_item import OnsetLine
+from fusion_analysis.peak_items import Peak
 from fusion_analysis.segment import (
     CurveSegment,
     SegmentDTA,

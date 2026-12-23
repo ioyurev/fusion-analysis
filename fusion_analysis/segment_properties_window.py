@@ -8,8 +8,9 @@ import pyqtgraph as pg
 from fusion_common import resolve_ui_icon
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from fusion_analysis.helpers import configure_dialog_buttons, fraser_suzuki_curve
+from fusion_analysis.helpers import configure_dialog_buttons
 from fusion_analysis.measurement_data import display_channel_name
+from fusion_analysis.peak_metrics import fraser_suzuki_curve
 
 
 def _copy_with_feedback(
@@ -29,7 +30,8 @@ def _copy_with_feedback(
 
 
 if TYPE_CHECKING:
-    from fusion_analysis.peak_items import OnsetLine, Peak
+    from fusion_analysis.onset_item import OnsetLine
+    from fusion_analysis.peak_items import Peak
     from fusion_analysis.segment import CurveSegment
 
 

@@ -226,7 +226,7 @@ def test_first_and_second_derivatives_in_any_axes_and_smoothing(
 
 
 def test_chalcogenide_glass_transition_and_fraser_suzuki_math() -> None:
-    from fusion_analysis.helpers import (
+    from fusion_analysis.peak_metrics import (
         compute_glass_transition_metrics,
         estimate_fraser_suzuki_asymmetry,
         fraser_suzuki_curve,
@@ -269,7 +269,7 @@ def test_setaram_import_preserves_sample_mass_mg(tmp_path: Path) -> None:
 
 
 def test_hildal_perepezko_nonuniform_melting_and_tau_metrics() -> None:
-    from fusion_analysis.helpers import compute_melting_range_and_tau_metrics
+    from fusion_analysis.peak_metrics import compute_melting_range_and_tau_metrics
 
     # Неравномерный нагрев: T(t) ускоряется со временем
     t_min = np.linspace(0.0, 10.0, 1001)
@@ -298,7 +298,7 @@ def test_hildal_perepezko_nonuniform_melting_and_tau_metrics() -> None:
     assert len(SUMMARY_TABLE_HEADERS) == 12
     assert build_peaks_summary_rows([]) == []
 
-    from fusion_analysis.helpers import format_peak_quantity
+    from fusion_analysis.peak_metrics import format_peak_quantity
 
     q_mv = format_peak_quantity(1.5, "mV", 1)
     assert q_mv.units == "мВ·с"

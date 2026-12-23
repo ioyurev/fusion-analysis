@@ -3,15 +3,16 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from fusion_analysis import plot_canvas as canvas_mod
+from fusion_analysis import plot_preview as preview_mod
 from fusion_analysis.helpers import find_nearest, warning_message
 from fusion_analysis.main_window_tools import set_toolbar_mode
 from fusion_analysis.onset_math import OnsetMethod
-from fusion_analysis.peak_items import OnsetLine, Peak
+from fusion_analysis.peak_items import Peak
 from fusion_analysis.plot_canvas import get_combobox_channel_key
 
 if TYPE_CHECKING:
     from fusion_analysis.main_window import MainWindow
+    from fusion_analysis.onset_item import OnsetLine
 
 _ONSET_HINTS: dict[OnsetMethod, str] = {
     OnsetMethod.SAVGOL: "Выделите передний/задний фронт пика; окно 0 = автоподбор (только для касательной).",
@@ -115,7 +116,7 @@ def update_peak_preview(win: MainWindow) -> None:
     curve = win.plotter.picked_curve or win.plotter.picked_segment
     if curve is None:
         return
-    text = canvas_mod.render_peak_preview(
+    text = preview_mod.render_peak_preview(
         win.plotter,
         curve,
         win.spinbox_T1.value(),
@@ -137,7 +138,7 @@ def update_onset_preview(win: MainWindow) -> None:
     )
     win.spinbox_onset_window.setEnabled(method is OnsetMethod.SAVGOL)
     win.lbl_onset_hint.setText(_ONSET_HINTS[method])
-    text = canvas_mod.render_onset_preview(
+    text = preview_mod.render_onset_preview(
         win.plotter,
         peak,
         win.spinbox_onsettool_T1.value(),
@@ -219,7 +220,7 @@ def start_edit_onset_tool(win: MainWindow, onset: OnsetLine) -> None:
 
 def finish_onset_tool(win: MainWindow, apply: bool) -> None:
     win.plotter.preview_callback = None
-    canvas_mod.clear_preview_artists(win.plotter)
+    preview_mod.clear_preview_artists(win.plotter)
     old_ol = win.editing_onset
     win.editing_onset = None
     raw_method = win.combobox_onset_method.currentData()
@@ -311,7 +312,7 @@ def start_edit_peak_tool(win: MainWindow, peak: Peak) -> None:
 
 def finish_peak_tool(win: MainWindow, apply: bool) -> None:
     win.plotter.preview_callback = None
-    canvas_mod.clear_preview_artists(win.plotter)
+    preview_mod.clear_preview_artists(win.plotter)
     old_peak = win.editing_peak
     win.editing_peak = None
 

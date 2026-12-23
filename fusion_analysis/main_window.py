@@ -32,7 +32,8 @@ from fusion_analysis.custom_widgets import (
 )
 from fusion_analysis.importers import ImportSource
 from fusion_analysis.main_window_ui import MainWindowUi
-from fusion_analysis.peak_items import MyAnn, OnsetLine, Peak
+from fusion_analysis.onset_item import OnsetLine
+from fusion_analysis.peak_items import MyAnn, Peak
 from fusion_analysis.plot_canvas import PlotterControls, get_combobox_channel_key
 from fusion_analysis.plotter import Plotter
 from fusion_analysis.summary_table_dialog import SummaryTableDialog
