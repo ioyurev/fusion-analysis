@@ -321,6 +321,7 @@ class SegmentDTA(CurveSegment):
 
     def split(self, x: float) -> tuple[SegmentDTA, SegmentDTA]:
         i = find_nearest(self._df["Time"], x)
+        offset_map = {ch_name: c_seg.y_offset for ch_name, c_seg in self.curves.items()}
         vis_map = {
             ch_name: c_seg.get_visible() for ch_name, c_seg in self.curves.items()
         }
@@ -346,6 +347,8 @@ class SegmentDTA(CurveSegment):
         )
         for seg_new in (seg1, seg2):
             for ch_name, c_seg in seg_new.curves.items():
+                if ch_name in offset_map and abs(offset_map[ch_name]) > 1e-12:
+                    c_seg.set_y_shift(offset_map[ch_name])
                 if ch_name in vis_map:
                     c_seg.set_visible(vis_map[ch_name])
         return seg1, seg2

@@ -31,6 +31,14 @@ CALIBRATION_TYPE_LABELS: dict[CalibrationType, str] = {
 
 
 @dataclass(frozen=True)
+class ExtrapolationInfo:
+    """Результат проверки выхода температур записи за диапазон реперов."""
+
+    has_extrapolation: bool
+    warning: str
+
+
+@dataclass(frozen=True)
 class CalibrationStandardRow:
     """Строка таблицы реперной точки калибровки температуры."""
 
@@ -73,34 +81,38 @@ def _compute_extrapolation_info(
     cal_type_key: str,
     valid_range: tuple[float, float] | None,
     temp_values: np.ndarray | None,
-) -> tuple[bool, str]:
+) -> ExtrapolationInfo:
     if valid_range is None or temp_values is None or len(temp_values) == 0:
-        return False, ""
+        return ExtrapolationInfo(has_extrapolation=False, warning="")
     finite = temp_values[np.isfinite(temp_values)]
     if len(finite) == 0:
-        return False, ""
+        return ExtrapolationInfo(has_extrapolation=False, warning="")
     rng_lo, rng_hi = valid_range
     t_min = float(np.min(finite))
     t_max = float(np.max(finite))
     if t_min >= rng_lo and t_max <= rng_hi:
-        return False, ""
+        return ExtrapolationInfo(has_extrapolation=False, warning="")
     span_s = f"{t_min:.1f}–{t_max:.1f} °C"
     rng_s = f"{rng_lo:.1f}–{rng_hi:.1f} °C"
     if cal_type_key == CalibrationType.PIECEWISE.value:
-        return (
-            True,
-            f"Температуры опыта ({span_s}) выходят за диапазон реперов ({rng_s}); "
-            "вне диапазона удерживается краевая поправка.",
+        return ExtrapolationInfo(
+            has_extrapolation=True,
+            warning=(
+                f"Температуры опыта ({span_s}) выходят за диапазон реперов ({rng_s}); "
+                "вне диапазона удерживается краевая поправка."
+            ),
         )
     extra = (
         " Для квадратичной модели возможны заметные искажения."
         if cal_type_key == CalibrationType.QUADRATIC.value
         else ""
     )
-    return (
-        True,
-        f"Экстраполяция: температуры опыта ({span_s}) выходят за диапазон реперов "
-        f"({rng_s}).{extra}",
+    return ExtrapolationInfo(
+        has_extrapolation=True,
+        warning=(
+            f"Экстраполяция: температуры опыта ({span_s}) выходят за диапазон реперов "
+            f"({rng_s}).{extra}"
+        ),
     )
 
 
@@ -177,9 +189,7 @@ def extract_temperature_tract_summary(
         )
     if isinstance(cal, LookupSplineCalibration):
         rng_l = (float(min(cal.t_exp_points)), float(max(cal.t_exp_points)))
-        has_ex, ex_msg = _compute_extrapolation_info(  # noqa: PU001
-            "lookup", rng_l, temp_values
-        )
+        extrap = _compute_extrapolation_info("lookup", rng_l, temp_values)
         return TemperatureTractSummary(
             sensor_short_name=s_short,
             sensor_name=s_name,
@@ -191,8 +201,8 @@ def extract_temperature_tract_summary(
             cal_status="Таблично-сплайновая",
             cal_formula=cal.to_formula_str(),
             cal_valid_range=rng_l,
-            extrapolation_warning=ex_msg,
-            has_extrapolation=has_ex,
+            extrapolation_warning=extrap.warning,
+            has_extrapolation=extrap.has_extrapolation,
         )
     if isinstance(cal, AdditivePolynomialCalibration):
         t_key = cal.calibration_type.value
@@ -233,9 +243,7 @@ def extract_temperature_tract_summary(
             ys = np.asarray(cal.apply(xs), dtype=float) - xs
             curve_x = tuple(float(v) for v in xs.tolist())
             curve_y = tuple(float(v) for v in ys.tolist())
-        has_ex, ex_msg = _compute_extrapolation_info(  # noqa: PU001
-            t_key, valid_rng, temp_values
-        )
+        extrap = _compute_extrapolation_info(t_key, valid_rng, temp_values)
         status_label = cal.name.strip() or t_lbl
         return TemperatureTractSummary(
             sensor_short_name=s_short,
@@ -258,8 +266,8 @@ def extract_temperature_tract_summary(
             cal_standards=rows,
             cal_curve_x=curve_x,
             cal_curve_y=curve_y,
-            extrapolation_warning=ex_msg,
-            has_extrapolation=has_ex,
+            extrapolation_warning=extrap.warning,
+            has_extrapolation=extrap.has_extrapolation,
         )
     return TemperatureTractSummary()
 

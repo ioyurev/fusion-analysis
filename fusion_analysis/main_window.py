@@ -36,6 +36,7 @@ from fusion_analysis.custom_widgets import (
     SegmentItem,
     TreeWidgetHandler,
     load_asset_icon,
+    sync_segment_item_checkstate,
     update_child_items_state,
 )
 from fusion_analysis.importers import ImportSource
@@ -511,7 +512,7 @@ class MainWindow(MainWindowUi):
             self.plotter.clear_selection()
             return
         first_item, *_ = selected
-        if first_item.checkState(0) != QtCore.Qt.CheckState.Checked:
+        if first_item.checkState(0) == QtCore.Qt.CheckState.Unchecked:
             self.plotter.clear_selection()
             return
         if isinstance(first_item, (CurveItem, SegmentItem)):
@@ -538,6 +539,9 @@ class MainWindow(MainWindowUi):
             elif isinstance(item, CurveItem):
                 item.artist.set_visible(state)
                 update_child_items_state(item)
+                parent_seg = item.parent()
+                if isinstance(parent_seg, SegmentItem):
+                    sync_segment_item_checkstate(parent_seg)
                 self.plotter.sync_aux_axes_visibility()
             elif isinstance(item, (PeakItem, OnsetItem)):
                 item.artist.set_visible(state)

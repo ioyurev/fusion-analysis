@@ -60,6 +60,28 @@ def update_child_items_state(item: QtWidgets.QTreeWidgetItem) -> None:
             update_child_items_state(child_item)
 
 
+def sync_segment_item_checkstate(seg_item: SegmentItem) -> None:
+    """Синхронизирует тройной флажок SegmentItem по видимости всех дочерних кривых."""
+    vis_states: list[bool] = []
+    for i in range(seg_item.childCount()):
+        child = seg_item.child(i)
+        if child is not None:
+            vis_states.append(child.checkState(0) == QtCore.Qt.CheckState.Checked)
+    if not vis_states:
+        state = (
+            QtCore.Qt.CheckState.Checked
+            if seg_item.artist.get_visible()
+            else QtCore.Qt.CheckState.Unchecked
+        )
+    elif all(vis_states):
+        state = QtCore.Qt.CheckState.Checked
+    elif not any(vis_states):
+        state = QtCore.Qt.CheckState.Unchecked
+    else:
+        state = QtCore.Qt.CheckState.PartiallyChecked
+    seg_item.setCheckState(0, state)
+
+
 class MySpinBox(QtWidgets.QDoubleSpinBox):
     selector: Selector | None = None
 
@@ -332,6 +354,7 @@ class TreeWidgetHandler(QtCore.QObject):
                     for ol in peak.onset_lines:
                         OnsetItem(pk_item, ol)
                 c_item.setExpanded(True)
+            sync_segment_item_checkstate(seg_item)
             seg_item.setExpanded(True)
 
     def on_split(self) -> None:
