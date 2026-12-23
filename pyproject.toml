@@ -1,13 +1,12 @@
 [project]
 name = "fusion-analysis"
-version = "0.3.3"
+version = "0.4.0"
 description = "Приложение для обработки и анализа кривых термического анализа (ВТА, ДТА, ТГ)"
 authors = [{ name = "Ilya O. Yurev", email = "i.o.yurev@yandex.ru" }]
 license = { text = "GPL-3.0-or-later" }
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
-    "ffmpeg-progress-yield>=0.7.8",
     "ffmpeg-python>=0.2.0",
     "fusion-common",
     "loguru>=0.7.3",
@@ -100,3 +99,8 @@ ignore = [
 
 [tool.ruff.lint.flake8-type-checking]
 runtime-evaluated-base-classes = ["pydantic.BaseModel"]
+
+[tool.deptry.package_module_name_map]
+ffmpeg-python = "ffmpeg"
+opencv-python = "cv2"
+pyside6 = "PySide6"
