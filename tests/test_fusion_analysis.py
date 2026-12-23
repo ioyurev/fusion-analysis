@@ -290,7 +290,7 @@ def test_hildal_perepezko_nonuniform_melting_and_tau_metrics() -> None:
     assert mm.tau_relax_sec == pytest.approx(12.0, abs=0.5)
     assert mm.temp_lag_corrected == pytest.approx(expected_t_corr, abs=1.0)
 
-    from fusion_analysis.segment_properties_window import (
+    from fusion_analysis.summary_table_dialog import (
         SUMMARY_TABLE_HEADERS,
         build_peaks_summary_rows,
     )

@@ -12,12 +12,8 @@ from loguru import logger as log
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from fusion_analysis import main_window_tools as tools
+from fusion_analysis import peak_onset_tools, tree_actions, undo
 from fusion_analysis import session_controller as sessions
-from fusion_analysis import undo
-from fusion_analysis.calibration_info import (
-    TemperatureTractDialog,
-    TemperatureTractSummary,
-)
 from fusion_analysis.config import (
     DEFAULT_CONFIG_PATH,
     AnalysisConfig,
@@ -27,40 +23,39 @@ from fusion_analysis.config import (
     write_config,
 )
 from fusion_analysis.custom_widgets import (
-    CurveItem,
     EditAction,
-    OnsetItem,
-    PeakItem,
     PropertiesAction,
     RemoveAction,
     SegmentItem,
     TreeWidgetHandler,
     load_asset_icon,
-    sync_segment_item_checkstate,
-    update_child_items_state,
 )
 from fusion_analysis.importers import ImportSource
 from fusion_analysis.main_window_ui import MainWindowUi
-from fusion_analysis.measurement_data import display_channel_name
 from fusion_analysis.peak_items import MyAnn, OnsetLine, Peak
 from fusion_analysis.plot_canvas import PlotterControls, get_combobox_channel_key
 from fusion_analysis.plotter import Plotter
-from fusion_analysis.segment import CurveSegment, SegmentDTA
-from fusion_analysis.segment_properties_window import (
-    PeakPropertiesWindow,
-    SummaryTableDialog,
-)
+from fusion_analysis.summary_table_dialog import SummaryTableDialog
 from fusion_analysis.version import VERSION
 from fusion_analysis.video_overlay.tab import VideoOverlayTab
 
 if TYPE_CHECKING:
+    from fusion_analysis.calibration_dialog import TemperatureTractDialog
+    from fusion_analysis.calibration_info import TemperatureTractSummary
     from fusion_analysis.measurement_data import MeasurementData
+    from fusion_analysis.segment import CurveSegment, SegmentDTA
+    from fusion_analysis.segment_properties_window import PeakPropertiesWindow
 
 
 class MainWindow(MainWindowUi):
     measurement_data: MeasurementData
     plotter: Plotter
     video_overlay_tab: VideoOverlayTab
+    cm: QtWidgets.QMenu
+    cm_name: QtGui.QAction
+    cm_edit: EditAction
+    cm_remove: RemoveAction
+    cm_prop: PropertiesAction
 
     def __init__(self, scale: float) -> None:
         self.list_segments: list[SegmentItem] = []
@@ -161,95 +156,18 @@ class MainWindow(MainWindowUi):
         self.action_undo.triggered.connect(self.on_click_undo)
         self.action_redo.triggered.connect(self.on_click_redo)
 
-        self.cm = QtWidgets.QMenu(self)
-        self.cm_name = QtGui.QAction()
-        self.cm_name.setEnabled(False)
-        self.cm.addAction(self.cm_name)
-        self.cm_edit = EditAction(self)
-        self.cm_edit.signal_edit_requested.connect(self._on_edit_requested)
-        self.cm.addAction(self.cm_edit)
-        self.cm_remove = RemoveAction(self)
-        self.cm_remove.signal_about_to_remove.connect(self.push_undo_snapshot)
-        self.cm_remove.signal_removed.connect(self.on_object_removed)
-        self.cm.addAction(self.cm_remove)
-        self.cm_prop = PropertiesAction(self)
-        self.cm_prop.signal_about_to_apply.connect(self.push_undo_snapshot)
-        self.cm_prop.signal_prop_applied.connect(self.on_properties_applied)
-        self.cm_prop.signal_peak_props_requested.connect(self.open_peak_inspector)
-        self.cm.addAction(self.cm_prop)
-
-        self.btn_peaktool.clicked.connect(self.on_click_peaktool_start)
-        self.buttonbox_peak.accepted.connect(
-            lambda: self.on_click_peaktool_done(apply=True)
-        )
-        self.buttonbox_peak.rejected.connect(
-            lambda: self.on_click_peaktool_done(apply=False)
-        )
-        self.btn_onsettool.clicked.connect(lambda: self.on_click_onsettool_start())
-        self.btn_endtool.clicked.connect(
-            lambda: self.on_click_onsettool_start(is_onset=False)
-        )
-        self.buttonbox_onset.accepted.connect(
-            lambda: self.on_click_onsettool_done(apply=True)
-        )
-        self.buttonbox_onset.rejected.connect(
-            lambda: self.on_click_onsettool_done(apply=False)
-        )
-        self.btn_split.clicked.connect(self.on_click_splittool_start)
-        self.buttonbox_split.accepted.connect(
-            lambda: self.on_click_splittool_done(apply=True)
-        )
-        self.buttonbox_split.rejected.connect(
-            lambda: self.on_click_splittool_done(apply=False)
-        )
+        tree_actions.setup_context_menu(self)
 
         self.smooth_backup: dict[str, int] = {}
         self.active_smooth_ch: str = ""
-        self.btn_smoothtool.clicked.connect(self.on_click_smoothtool_start)
-        self.spinbox_smooth_win.valueChanged.connect(
-            lambda val: tools.on_smooth_win_changed(self, val)
-        )
-        self.btn_smooth_reset.clicked.connect(
-            lambda: self.spinbox_smooth_win.setValue(0)
-        )
-        self.buttonbox_smooth.accepted.connect(
-            lambda: self.on_click_smoothtool_done(apply=True)
-        )
-        self.buttonbox_smooth.rejected.connect(
-            lambda: self.on_click_smoothtool_done(apply=False)
-        )
-
         self.active_shift_curve: CurveSegment | None = None
         self.shift_backup_offset: float = 0.0
         self.editing_peak: Peak | None = None
         self.editing_onset: OnsetLine | None = None
-        self.btn_shiftsegment.clicked.connect(self.on_click_shifttool_start)
-        self.spinbox_shift_dy.valueChanged.connect(
-            lambda val: tools.on_shift_dy_changed(self, val)
-        )
-        self.btn_shift_reset.clicked.connect(
-            lambda: self.spinbox_shift_dy.setValue(0.0)
-        )
-        self.buttonbox_shift.accepted.connect(
-            lambda: self.on_click_shifttool_done(apply=True)
-        )
-        self.buttonbox_shift.rejected.connect(
-            lambda: self.on_click_shifttool_done(apply=False)
-        )
-
         self.active_deriv_ch: str = ""
         self.preview_deriv_col: str = ""
         self.preexisting_derivs: set[str] = set()
-        self.btn_derivtool.clicked.connect(self.on_click_derivtool_start)
-        self.combobox_derivative_order.currentIndexChanged.connect(
-            lambda _idx: tools.on_deriv_order_preview_changed(self)
-        )
-        self.buttonbox_deriv.accepted.connect(
-            lambda: self.on_click_derivtool_done(apply=True)
-        )
-        self.buttonbox_deriv.rejected.connect(
-            lambda: self.on_click_derivtool_done(apply=False)
-        )
+        tree_actions.bind_tool_buttons(self)
 
         self.checkbox_exo_up = QtWidgets.QCheckBox("Экзоэффект вверх (exo↑)", self)
         self.checkbox_exo_up.setChecked(True)
@@ -329,7 +247,7 @@ class MainWindow(MainWindowUi):
         self.undo_stack = undo.AnalysisUndoStack()
         self.pending_snapshot: undo.AnalysisSnapshot | None = None
 
-        tools.bind_preview_signals(self)
+        peak_onset_tools.bind_preview_signals(self)
         self._sc_escape = QtGui.QShortcut(QtGui.QKeySequence("Escape"), self)
         self._sc_escape.activated.connect(lambda: tools.cancel_active_tool(self))
         self._sc_delete = QtGui.QShortcut(QtGui.QKeySequence("Delete"), self)
@@ -347,26 +265,10 @@ class MainWindow(MainWindowUi):
         tools.sync_toolbar_enabled(self)
 
     def open_tract_dialog(self) -> None:
-        if self.tract_summary is None:
-            return
-        if self.tract_dialog is None:
-            self.tract_dialog = TemperatureTractDialog(self.tract_summary, parent=self)
-        else:
-            self.tract_dialog.set_summary(self.tract_summary)
-        self.tract_dialog.show()
-        self.tract_dialog.raise_()
-        self.tract_dialog.activateWindow()
+        tree_actions.open_tract_dialog(self)
 
     def open_peak_inspector(self, peak: Peak) -> None:
-        if self.peak_inspector is None:
-            self.peak_inspector = PeakPropertiesWindow(peak, parent=self)
-            self.peak_inspector.before_peak_change.connect(self.push_undo_snapshot)
-            self.peak_inspector.peak_changed.connect(self.on_properties_applied)
-        else:
-            self.peak_inspector.set_peak(peak)
-        self.peak_inspector.show()
-        self.peak_inspector.raise_()
-        self.peak_inspector.activateWindow()
+        tree_actions.open_peak_inspector(self, peak)
 
     def _on_png_exported(self, path_str: str) -> None:
         set_last_dir(self.config, "export_png", Path(path_str))
@@ -377,9 +279,9 @@ class MainWindow(MainWindowUi):
         if not self.measurement_is_opened or not self.tab_widget.isHidden():
             return
         if isinstance(obj, Peak):
-            tools.start_edit_peak_tool(self, obj)
+            peak_onset_tools.start_edit_peak_tool(self, obj)
         elif isinstance(obj, OnsetLine):
-            tools.start_edit_onset_tool(self, obj)
+            peak_onset_tools.start_edit_onset_tool(self, obj)
 
     def on_object_removed(self) -> None:
         if self.peak_inspector is not None:
@@ -420,16 +322,16 @@ class MainWindow(MainWindowUi):
         tools.finish_split_tool(self, apply=apply)
 
     def on_click_onsettool_start(self, is_onset: bool = True) -> None:
-        tools.start_onset_tool(self, is_onset=is_onset)
+        peak_onset_tools.start_onset_tool(self, is_onset=is_onset)
 
     def on_click_onsettool_done(self, apply: bool) -> None:
-        tools.finish_onset_tool(self, apply=apply)
+        peak_onset_tools.finish_onset_tool(self, apply=apply)
 
     def on_click_peaktool_start(self) -> None:
-        tools.start_peak_tool(self)
+        peak_onset_tools.start_peak_tool(self)
 
     def on_click_peaktool_done(self, apply: bool) -> None:
-        tools.finish_peak_tool(self, apply=apply)
+        peak_onset_tools.finish_peak_tool(self, apply=apply)
 
     def on_click_shifttool_start(self) -> None:
         tools.start_shift_tool(self)
@@ -505,102 +407,20 @@ class MainWindow(MainWindowUi):
             self.plotter.updateAxes()
 
     def on_treewidget_selection_changed(self) -> None:
-        if self.plotter is None or self.treewidget_paused:
-            return
-        selected = self.treewidget_segments.selectedItems()
-        if not selected:
-            self.plotter.clear_selection()
-            return
-        first_item, *_ = selected
-        if first_item.checkState(0) == QtCore.Qt.CheckState.Unchecked:
-            self.plotter.clear_selection()
-            return
-        if isinstance(first_item, (CurveItem, SegmentItem)):
-            self.plotter.select_curve_directly(first_item.artist)
-            self.on_pick_segment(True)
-            self.on_pick_peak(False)
-        elif isinstance(first_item, PeakItem):
-            self.plotter.select_peak_directly(first_item.artist)
-            self.on_pick_segment(False)
-            self.on_pick_peak(True)
-        else:
-            self.plotter.clear_selection()
-        self.plotter.canvas.draw()
+        tree_actions.on_treewidget_selection_changed(self)
 
     def on_treewidget_changed(
         self, item: QtWidgets.QTreeWidgetItem, _col: int = 0
     ) -> None:
-        if self.measurement_is_opened and not self.treewidget_paused:
-            self.treewidget_paused = True
-            state = item.checkState(0) == QtCore.Qt.CheckState.Checked
-            if isinstance(item, SegmentItem):
-                item.artist.set_visible_all(state)
-                update_child_items_state(item)
-            elif isinstance(item, CurveItem):
-                item.artist.set_visible(state)
-                update_child_items_state(item)
-                parent_seg = item.parent()
-                if isinstance(parent_seg, SegmentItem):
-                    sync_segment_item_checkstate(parent_seg)
-                self.plotter.sync_aux_axes_visibility()
-            elif isinstance(item, (PeakItem, OnsetItem)):
-                item.artist.set_visible(state)
-            self.plotter.sync_aux_axes_visibility()
-            self.plotter.autoscale(redraw=False)
-            self.treewidget_paused = False
-            self.set_dirty(True)
-            self.plotter.canvas.draw()
+        tree_actions.on_treewidget_changed(self, item, _col)
 
     def cm_popup(self, tpl: tuple[Any, QtCore.QPoint]) -> None:
-        obj, pos = tpl
-        match obj:
-            case CurveSegment():
-                ch_disp = display_channel_name(obj.channel_name)
-                name = f"Кривая {ch_disp} (Сегмент {obj.parent_segment.index})"
-                self.cm_edit.setVisible(False)
-                self.cm_remove.setVisible(bool(obj.is_derivative))
-            case Peak():
-                name = f"Пик {obj.area}"
-                self.cm_edit.setVisible(True)
-                self.cm_remove.setVisible(True)
-            case OnsetLine():
-                t_val = obj.info.get(obj.temp_axis)
-                t_u = obj.units.get(obj.temp_axis, "")
-                name = (
-                    f"{obj.t}: {t_val:.2f} {t_u}".strip()
-                    if t_val is not None
-                    else obj.t
-                )
-                self.cm_edit.setVisible(True)
-                self.cm_remove.setVisible(True)
-            case _:
-                return
-        self.cm_name.setText(name)
-        self.cm_edit.obj = obj
-        self.cm_remove.obj = obj
-        self.cm_prop.obj = obj
-        self.cm.popup(pos)
+        tree_actions.cm_popup(self, tpl)
 
     def _refresh_theme_icons(
         self, _scheme: QtCore.Qt.ColorScheme | None = None
     ) -> None:
-        for btn, icon_name in (
-            (self.btn_shiftsegment, "shift.svg"),
-            (self.btn_split, "split.svg"),
-            (self.btn_peaktool, "peak.svg"),
-            (self.btn_onsettool, "onset.svg"),
-            (self.btn_endtool, "end.svg"),
-            (self.btn_smoothtool, "smooth.svg"),
-            (self.btn_derivtool, "derivative.svg"),
-        ):
-            btn.setIcon(load_asset_icon(icon_name))
-        self.mode_tabs.setTabIcon(0, load_asset_icon("peak.svg"))
-        it = QtWidgets.QTreeWidgetItemIterator(self.treewidget_segments)
-        while it.value() is not None:
-            node = it.value()
-            if isinstance(node, (SegmentItem, CurveItem, PeakItem, OnsetItem)):
-                node.refresh_icon()
-            it += 1
+        tree_actions.refresh_theme_icons(self)
 
     def closeEvent(self, event: QtGui.QCloseEvent) -> None:
         if not sessions.confirm_save_if_dirty(self, "закрыть программу"):
@@ -622,27 +442,7 @@ class MainWindow(MainWindowUi):
         self.btn_endtool.setEnabled(state)
 
     def on_pick(self, item: CurveSegment | Peak | OnsetLine | MyAnn | None) -> None:
-        match item:
-            case CurveSegment():
-                self.on_pick_segment(True)
-                self.on_pick_peak(False)
-                self.treewidget_handler.select_curve_item(item)
-            case Peak() | OnsetLine():
-                self.on_pick_segment(False)
-                self.on_pick_peak(isinstance(item, Peak))
-                self.treewidget_handler.select_artist_item(item)
-                if (
-                    isinstance(item, Peak)
-                    and self.peak_inspector is not None
-                    and self.peak_inspector.isVisible()
-                ):
-                    self.peak_inspector.set_peak(item)
-            case None:
-                self.on_pick_segment(False)
-                self.on_pick_peak(False)
-                self.treewidget_segments.blockSignals(True)
-                self.treewidget_segments.clearSelection()
-                self.treewidget_segments.blockSignals(False)
+        tree_actions.on_pick(self, item)
 
     def _open_recent_path(self, raw_path: str) -> None:
         if sessions.confirm_save_if_dirty(self, "открыть другой файл"):
@@ -651,30 +451,20 @@ class MainWindow(MainWindowUi):
             )
 
     def _on_tree_context_menu(self, pos: QtCore.QPoint) -> None:
-        item = self.treewidget_segments.itemAt(pos)
-        if isinstance(item, (CurveItem, PeakItem, OnsetItem)):
-            self.cm_popup(
-                (item.artist, self.treewidget_segments.viewport().mapToGlobal(pos))
-            )
+        tree_actions.open_tree_context_menu(self, pos)
 
     def dragEnterEvent(self, event: QtGui.QDragEnterEvent) -> None:
-        supported = {".fus", ".fusa", ".vtaz", ".tda", ".fus-mdt", ".fus-fmdt"}
-        if event.mimeData().hasUrls() and any(
-            Path(u.toLocalFile()).suffix.lower() in supported
-            for u in event.mimeData().urls()
-        ):
+        if tree_actions.accepts_drop_event(event):
             event.acceptProposedAction()
             return
         super().dragEnterEvent(event)
 
     def dropEvent(self, event: QtGui.QDropEvent) -> None:
-        supported = {".fus", ".fusa", ".vtaz", ".tda", ".fus-mdt", ".fus-fmdt"}
-        for url in event.mimeData().urls():
-            candidate = Path(url.toLocalFile())
-            if candidate.suffix.lower() in supported and candidate.is_file():
-                self._open_recent_path(str(candidate))
-                event.acceptProposedAction()
-                return
+        candidate = tree_actions.first_dropped_supported_path(event)
+        if candidate is not None:
+            self._open_recent_path(str(candidate))
+            event.acceptProposedAction()
+            return
         super().dropEvent(event)
 
     def on_split_done(self, _tpl: tuple[SegmentDTA, SegmentDTA, int]) -> None:

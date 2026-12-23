@@ -18,8 +18,8 @@ from fusion_common import (
     make_xa_thermocouple,
 )
 
+from fusion_analysis.calibration_dialog import TemperatureTractDialog
 from fusion_analysis.calibration_info import (
-    TemperatureTractDialog,
     extract_temperature_tract_summary,
     format_tract_html_suffix,
     is_temp_outside_calibration,

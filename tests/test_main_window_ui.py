@@ -391,9 +391,9 @@ def test_g5_spotlight_modeless_peak_inspector_and_summary_table(
 
     from fusion_analysis.measurement_data import ThermalType
     from fusion_analysis.plotter import Plotter
-    from fusion_analysis.segment_properties_window import (
+    from fusion_analysis.segment_properties_window import PeakPropertiesWindow
+    from fusion_analysis.summary_table_dialog import (
         SUMMARY_TABLE_HEADERS,
-        PeakPropertiesWindow,
         SummaryTableDialog,
     )
 

@@ -10,10 +10,8 @@ from loguru import logger as log
 from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtMultimedia import QMediaPlayer
 
-from fusion_analysis.calibration_info import (
-    TemperatureTractDialog,
-    is_temp_outside_calibration,
-)
+from fusion_analysis.calibration_dialog import TemperatureTractDialog
+from fusion_analysis.calibration_info import is_temp_outside_calibration
 from fusion_analysis.importers import ALL_SUPPORTED_FILTER
 from fusion_analysis.video_overlay.dialogs import (
     CropSelectionDialog,
