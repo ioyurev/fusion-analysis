@@ -36,16 +36,17 @@
 **Задачные инструкции:**
 
 - [1. Начало работы с Fusion Analysis](fusion_analysis/docs/01_getting_started.md)
-- [2. Как сгладить кривую и построить производную](fusion_analysis/docs/02_smoothing_and_derivatives.md)
-- [3. Как выделить пик и выбрать базовую линию](fusion_analysis/docs/03_peaks_and_baselines.md)
-- [4. Как определить начало и конец пика и собрать сводную таблицу](fusion_analysis/docs/04_onset_and_summary.md)
-- [5. Как проанализировать стеклование, степень превращения и данные ТГА](fusion_analysis/docs/05_glass_transition_and_tga.md)
-- [6. Как синхронизировать видео ВТА с термограммой и экспортировать MP4](fusion_analysis/docs/06_video_overlay.md)
+- [2. Как открыть или импортировать данные (Netzsch, Setaram, MAX6675)](fusion_analysis/docs/02_importing_data.md)
+- [3. Как сгладить кривую и построить производную](fusion_analysis/docs/03_smoothing_and_derivatives.md)
+- [4. Как выделить пик и выбрать базовую линию](fusion_analysis/docs/04_peaks_and_baselines.md)
+- [5. Как определить начало и конец пика и собрать сводную таблицу](fusion_analysis/docs/05_onset_and_summary.md)
+- [6. Как проанализировать стеклование, степень превращения и данные ТГА](fusion_analysis/docs/06_glass_transition_and_tga.md)
+- [7. Как синхронизировать видео ВТА с термограммой и экспортировать MP4](fusion_analysis/docs/07_video_overlay.md)
 
 **Решение проблем и теория:**
 
-- [7. Решение частых проблем](fusion_analysis/docs/07_troubleshooting.md)
-- [8. Справочник методик, формул и номенклатуры](fusion_analysis/docs/08_theory_reference.md)
+- [8. Решение частых проблем](fusion_analysis/docs/08_troubleshooting.md)
+- [9. Справочник методик, формул и номенклатуры](fusion_analysis/docs/09_theory_reference.md)
 
 ## Цитирование
 
