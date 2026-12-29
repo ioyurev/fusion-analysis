@@ -31,6 +31,7 @@ from fusion_analysis.importers import (
     pick_save_fusa_path,
     save_measurement_analysis,
 )
+from fusion_analysis.max6675_importer import import_max6675_csv
 from fusion_analysis.measurement_data import (
     classify_segment_thermal_type,
     display_channel_name,
@@ -191,6 +192,9 @@ def open_measurement_path(
         elif source is ImportSource.NETZSCH:
             new_data = import_netzsch_txt(path)
             set_last_dir(win.config, "import_txt", path)
+        elif source is ImportSource.MAX6675:
+            new_data = import_max6675_csv(path)
+            set_last_dir(win.config, "import_txt", path)
         else:
             mass_val = ask_mass(win)
             if mass_val is None:
@@ -230,6 +234,15 @@ def open_measurement(
         path = pick_open_measurement_path(
             win, start_dir=get_last_dir(win.config, "open_measurement")
         )
+    elif source is ImportSource.MAX6675:
+        file_name, _ = QtWidgets.QFileDialog.getOpenFileName(  # noqa: PU001
+            win,
+            "Открыть CSV-лог MAX6675",
+            get_last_dir(win.config, "import_txt"),
+            "CSV-файлы (*.csv);;Все файлы (*)",
+        )
+        if file_name:
+            path = Path(file_name)
     else:
         file_name, _ = QtWidgets.QFileDialog.getOpenFileName(  # noqa: PU001
             win,

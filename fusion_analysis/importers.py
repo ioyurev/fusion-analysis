@@ -72,6 +72,7 @@ class ImportSource(StrEnum):
     FUSION = "fusion"
     NETZSCH = "netzsch"
     SETARAM = "setaram"
+    MAX6675 = "max6675"
 
 
 def pick_open_measurement_path(
@@ -143,6 +144,23 @@ def record_to_measurement_data(record: MeasurementRecord) -> MeasurementData:
         desc_t = record.get_descriptor(temp_col)
         units["Temp."] = desc_t.unit if (desc_t and desc_t.unit) else "°C"
         available.append("Temp.")
+
+    temp2_col = next(
+        (k for k in ("temp_2", "temperature_2", "Temp. 2") if k in record.data),
+        None,
+    )
+    if temp2_col is not None and temp2_col != temp_col:
+        raw_t2 = np.asarray(record.data[temp2_col], dtype=float)
+        seg[raw_key_for("Temp. 2")] = raw_t2.copy()
+        sm_t2_key = f"{temp2_col}__smoothed"
+        seg["Temp. 2"] = (
+            np.asarray(record.data[sm_t2_key], dtype=float)
+            if sm_t2_key in record.data
+            else raw_t2.copy()
+        )
+        desc_t2 = record.get_descriptor(temp2_col)
+        units["Temp. 2"] = desc_t2.unit if (desc_t2 and desc_t2.unit) else "°C"
+        available.append("Temp. 2")
 
     if emf_col is not None:
         raw_e = np.asarray(record.data[emf_col], dtype=float)
@@ -294,6 +312,13 @@ def save_measurement_analysis(
             )
             channels.append(
                 ChannelDescriptor(column="temperature", label="Температура", unit="°C")
+            )
+        if "Temp. 2" in first_seg:
+            data_map["temp_2"] = first_seg.get(
+                raw_key_for("Temp. 2"), first_seg["Temp. 2"]
+            )
+            channels.append(
+                ChannelDescriptor(column="temp_2", label="Температура 2", unit="°C")
             )
         if "EMF" in first_seg:
             data_map["emf"] = first_seg.get(raw_key_for("EMF"), first_seg["EMF"])

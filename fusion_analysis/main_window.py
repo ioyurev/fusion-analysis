@@ -145,6 +145,9 @@ class MainWindow(MainWindowUi):
         self.action_setaram.triggered.connect(
             lambda: self.on_click_open(source=ImportSource.SETARAM)
         )
+        self.action_max6675.triggered.connect(
+            lambda: self.on_click_open(source=ImportSource.MAX6675)
+        )
         self.action_summary_table = QtGui.QAction(
             resolve_ui_icon(ti.DocumentProperties, st.SP_FileDialogListView),
             "Сводная таблица пиков и переходов",

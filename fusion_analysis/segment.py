@@ -227,12 +227,17 @@ class SegmentDTA(CurveSegment):
                 and extra_col not in self.curves
             ):
                 is_d = extra_col.startswith("d")
+                extra_color = (
+                    "#8B5CF6"
+                    if is_d
+                    else ("#0D9488" if extra_col == "Temp. 2" else "#0284C7")
+                )
                 c_seg = CurveSegment(
                     xdata=seg_copy["Time"],
                     ydata=arr,
                     parent_segment=self,
                     channel_name=extra_col,
-                    color="#8B5CF6" if is_d else "#0284C7",
+                    color=extra_color,
                     lw=1.4,
                     pen_style=(
                         QtCore.Qt.PenStyle.DashLine

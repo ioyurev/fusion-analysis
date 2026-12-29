@@ -32,6 +32,7 @@ RAW_PREFIX = "__raw__"
 CHANNEL_DISPLAY_NAMES: dict[str, str] = {
     "Time": "Время",
     "Temp.": "Температура",
+    "Temp. 2": "Температура 2",
     "DTA": "ДТА",
     "EMF": "ЭДС",
     "Mass": "Масса",
@@ -63,17 +64,19 @@ def classify_segment_thermal_type(
     iso_tol: float = 2.0,
 ) -> tuple[ThermalType, str]:
     """Определяет тип термического сегмента (HEAT, COOL, ISOTHERMAL) и подпись диапазона."""
-    if len(vals) == 0:
+    finite = vals[np.isfinite(vals)]
+    if len(finite) == 0:
         return ThermalType.ISOTHERMAL, "—"
-    first_v = float(vals[0])  # noqa: MI001
-    last_v = float(vals[-1])  # noqa: MI001
-    min_v = float(np.min(vals))
-    max_v = float(np.max(vals))
+    first_f, *_, last_f = finite
+    first_v = float(first_f)
+    last_v = float(last_f)
+    min_v = float(np.min(finite))
+    max_v = float(np.max(finite))
     span = max_v - min_v
     t1, t2 = round(first_v), round(last_v)
 
     if span <= iso_tol:
-        return ThermalType.ISOTHERMAL, f"Изотерма ~{round(float(np.mean(vals)))}"
+        return ThermalType.ISOTHERMAL, f"Изотерма ~{round(float(np.mean(finite)))}"
     if abs(last_v - first_v) <= iso_tol:
         # Неразрезанный цикл нагрева и охлаждения
         peak_ext = (
@@ -225,6 +228,7 @@ class MeasurementData:
                 if ChannelKey.TEMPERATURE in self.record.data
                 else "temp_1"
             ),
+            "Temp. 2": ("temp_2" if "temp_2" in self.record.data else "Temp. 2"),
             AxisChannel.EMF: (
                 ChannelKey.EMF_1 if ChannelKey.EMF_1 in self.record.data else "emf"
             ),

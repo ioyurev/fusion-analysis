@@ -300,8 +300,14 @@ class MainWindowUi(QtWidgets.QMainWindow):
             "Setaram ANSI TXT",
             self,
         )
+        self.action_max6675 = QtGui.QAction(
+            resolve_ui_icon(ti.DocumentNew, st.SP_FileIcon),
+            "MAX6675 CSV",
+            self,
+        )
         self.menu_import.addAction(self.action_netzsch)
         self.menu_import.addAction(self.action_setaram)
+        self.menu_import.addAction(self.action_max6675)
         self.action_close = QtGui.QAction(
             resolve_ui_icon(ti.WindowClose, st.SP_DialogCloseButton),
             "Закрыть файл",
